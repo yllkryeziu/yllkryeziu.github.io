@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Reference } from './Article';
+import { POST_BY_SLUG } from './posts';
 
 export const SIMD_REFS: Reference[] = [
   {
@@ -50,7 +51,7 @@ export const SIMD_REFS: Reference[] = [
 ];
 
 export const SIMD_BIBTEX = `@article{kryeziu2025jni,
-  title   = {What crossing the JNI boundary actually costs},
+  title   = {${POST_BY_SLUG.simd.title}},
   author  = {Kryeziu, Yll},
   journal = {yllkryeziu.github.io},
   year    = {2025},

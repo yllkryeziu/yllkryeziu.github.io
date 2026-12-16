@@ -115,10 +115,10 @@ export const ClassificationFigure: React.FC = () => {
       </div>
 
       <p className="distill-readout" aria-live="polite">
-        All {chars.length} bytes are classified in parallel with <strong>0 per-byte branches</strong>.
+        All {chars.length} bytes are classified in parallel with 0 per-byte branches.
         {ignoredCount > 0
-          ? ` Prefix-XOR automatically masked out ${ignoredCount} structural character${ignoredCount === 1 ? '' : 's'} inside quotes.`
-          : ' Try “Colon inside string” or “Escaped quote” to see prefix-XOR mask out interior punctuation.'}
+          ? ` Prefix-XOR masks out ${ignoredCount} structural character${ignoredCount === 1 ? '' : 's'} inside quotes.`
+          : ' Select “Colon inside string” or “Escaped quote” to see prefix-XOR mask out interior punctuation.'}
       </p>
     </div>
   );
@@ -183,7 +183,7 @@ export const MemoryFigure: React.FC = () => (
     <path d="M 417 176 Q 455 176 498 112" fill="none" stroke={ACCENT} strokeWidth="1.6" strokeDasharray="4 3" markerEnd="url(#sj-arr-cp)" />
 
     <text x={320} y={238} textAnchor="middle" fontFamily="var(--font-sans)" fontSize="11.5" fill={SUBTLE}>
-      Top: zero-copy pointer handoff. Bottom: what you actually pay when passing a managed byte[].
+      Top: zero-copy pointer handoff. Bottom: copying path taken for a managed byte[].
     </text>
   </svg>
 );

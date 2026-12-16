@@ -1,5 +1,5 @@
 import React from 'react';
-import Article, { H2, H3, KeyStats, Note, PullQuote, Sidenote } from './post/Article';
+import Article, { H2, Note, PullQuote, Sidenote } from './post/Article';
 import Figure from './post/Figure';
 import Table from './post/Table';
 import Code from './post/Code';
@@ -18,11 +18,11 @@ const Cite = makeCite(THESIS_REFS);
 const meta = POST_BY_SLUG.thesis;
 
 const TOC = [
-  { id: 'problem', label: 'The overthinking tax' },
-  { id: 'rewrite', label: 'Self-refinement as compression' },
-  { id: 'distill', label: 'Implicit on-policy distillation' },
+  { id: 'problem', label: 'Wasted reasoning tokens' },
+  { id: 'rewrite', label: 'Letting the model rewrite itself' },
+  { id: 'distill', label: 'On-policy self-distillation' },
   { id: 'results', label: 'What transfers into the weights' },
-  { id: 'limits', label: 'Where conciseness still hurts' },
+  { id: 'limits', label: 'Open questions' },
 ];
 
 interface PostProps {
@@ -75,57 +75,45 @@ const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     extraLinks={meta.extraLinks}
     toc={TOC}
   >
-    <KeyStats
-      items={[
-        { label: 'Self-rewrite cut', value: '78–83%', sub: '~6–8k → ~1.3k tokens on OpenThoughts math' },
-        { label: 'Rewrite accuracy', value: '+1 to +6 pp', sub: 'improved across all four Qwen3 sizes' },
-        { label: 'Distilled length', value: '−28–46%', sub: 'single-pass generation, zero rewrite overhead' },
-        { label: '14B MATH500 gap', value: '−0.9 pp', sub: 'for 34.5% fewer tokens (vs. −5.6 pp at 1.7B)' },
-      ]}
-    />
-
-    <H2 id="problem">The overthinking tax</H2>
+    <H2 id="problem">Wasted reasoning tokens</H2>
     <p>
-      Modern reasoning models buy accuracy with test-time compute: train them with reinforcement learning to
-      think before answering, and performance climbs with the length of their chain of thought <Cite ids={[1, 2, 3]} />.
-      The side effect is <em>overthinking</em> <Cite ids={[4]} />. Ask a reasoning model a routine algebra
-      question and it often solves the problem in the first paragraph, then spends three thousand more tokens
-      second-guessing itself, re-deriving the same identity by a second method, and verifying arithmetic it
-      already got right.
+      Reasoning models gain accuracy by generating long chains of thought before answering <Cite ids={[1, 2, 3]} />.
+      The downside is overthinking <Cite ids={[4]} />: on simple math problems, a model often reaches the right
+      answer early and then spends several thousand more tokens re-deriving it, checking trivial arithmetic, and
+      second-guessing itself.
       <Sidenote n={1}>
-        This post distills my bachelor’s thesis at the Technical University of Munich, supervised by Prof. Dr.
+        This post summarizes my bachelor’s thesis at the Technical University of Munich, supervised by Prof. Dr.
         Stefan Bauer.
       </Sidenote>
     </p>
     <p>
-      Every wasted token adds latency and inference cost without buying accuracy. What we want is not a fixed
-      shorter cap, which starves hard problems, but <em>adaptive</em> compute: terse on easy questions, thorough
-      on hard ones—without knowing a problem’s difficulty in advance.
+      Every redundant token adds latency and inference cost without helping accuracy. Imposing a short fixed token
+      cap is no solution because hard problems genuinely need room to explore. What you want is reasoning length
+      that adapts to the difficulty of each problem even though difficulty is unknown ahead of time.
     </p>
     <PullQuote>
-      The target is reasoning whose length matches the difficulty of the problem in front of it—which sometimes
-      means trimming ruthlessly, and sometimes means thinking longer.
+      The goal is reasoning whose length fits the problem in front of it, which sometimes means trimming heavily
+      and sometimes means thinking longer.
     </PullQuote>
     <p>
-      Most work attacking this relies on an external signal: difficulty classifiers, ground-truth verifiers,
-      separate reward models, or preference pairs from a larger teacher <Cite ids={[5]} />. I asked a narrower
-      question: <strong>how far can a completely self-contained setup go</strong>—one frozen model, the problem,
-      and the model’s own reasoning trace?
+      Most approaches to adaptive compute bring in an external signal: a difficulty classifier, a verifier, a
+      reward model, or traces distilled from a stronger teacher <Cite ids={[5]} />. Here I tested how far a
+      self-contained loop gets using only one frozen model, the problem statement, and the model’s own reasoning
+      trace.
     </p>
 
-    <H2 id="rewrite">Self-refinement as compression</H2>
+    <H2 id="rewrite">Letting the model rewrite itself</H2>
     <p>
-      The first half of the thesis tests whether a model can act as its own editor <Cite ids={[6]} />. Given a
-      problem and its own raw trace, we ask the <em>same weights</em> to judge whether the trace overthought an
-      easy problem or underthought a hard one, and rewrite it accordingly. Crucially, the rewrite must stay{' '}
-      <strong>in distribution</strong>: it has to read like a natural solution inside{' '}
-      <code>&lt;think&gt;…&lt;/think&gt;</code> tags—never meta-commentary (“Here is a cleaner version”)—so it
-      can later serve as a token-level training target.
+      First, can a model edit its own reasoning <Cite ids={[6]} />? Given a math problem and its raw trace, I
+      prompt the same weights to judge whether the trace overthought an easy problem or underthought a hard one
+      and rewrite it accordingly. The rewrite has to stay in distribution, reading like an ordinary solution
+      inside <code>&lt;think&gt;…&lt;/think&gt;</code> tags rather than commentary about the edit, so it can
+      serve as a token-level training signal later.
     </p>
 
     <Figure
       n={1}
-      caption="Illustrative example of the adaptive rewrite operator on easy vs. hard problems. Toggle between Original and Self-rewritten to see how one prompt trims verification loops on easy math while inserting missing checks on trickier cases."
+      caption="Illustrative example of the adaptive rewrite prompt on easy and hard problems. One prompt trims redundant checks on simple math while adding missing case work on harder questions."
     >
       <SelfRefinementExplorer />
     </Figure>
@@ -135,29 +123,29 @@ const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     </Code>
 
     <p>
-      Token counts alone are easy to game—a model can slash length by skipping thinking altogether (<em>trace
-      dropout</em>) or deleting load-bearing steps (<em>over-compression</em>).
+      Measuring token counts alone misses bad shortcuts: a model can shrink length by skipping thinking
+      altogether (trace dropout) or deleting load-bearing steps (over-compression).
       <Sidenote n={2}>
-        The thesis benchmark tracks five recurring rewrite failure modes: trace dropout, parroting (copying
-        without trimming), meta-text contamination, answer drift, and over-compression—scoring every trace with
-        DeepSeek-V3.2 against up to three reference solution paths.
+        The benchmark tracks five rewrite failure modes (trace dropout, parroting, meta-text contamination,
+        answer drift, and over-compression), using DeepSeek-V3.2 as a judge against up to three reference
+        solution paths per problem.
       </Sidenote>
-      {' '}To catch those failures, I evaluated <code>Qwen3-1.7B</code> through <code>14B</code> <Cite ids={[7]} />{' '}
-      on a fixed 1,500-problem mathematics slice of OpenThoughts-114k <Cite ids={[8]} /> across final-answer
-      accuracy, token compression, structural efficiency, reflection quality, and step-level recall against
-      reference key steps:
+      {' '}To measure quality alongside compression, I evaluated <code>Qwen3-1.7B</code> through <code>14B</code>{' '}
+      <Cite ids={[7]} /> on a fixed 1,500-problem math subset of OpenThoughts-114k <Cite ids={[8]} /> across
+      final-answer accuracy, token reduction, structural efficiency, reflection quality, and step-level recall
+      against reference key steps:
     </p>
 
     <Figure
       n={2}
-      caption="Average trace length before and after same-model self-refinement across 1,500 OpenThoughts-114k math problems (temperature 0.6, max 16,384 tokens). Every model cuts roughly four-fifths of its trace while improving accuracy."
+      caption="Average trace length before and after same-model self-refinement across 1,500 OpenThoughts-114k math problems (temperature 0.6, max 16,384 tokens)."
     >
       <RewriteBenchmarkChart />
     </Figure>
 
     <Table
       n={1}
-      caption="Full self-refinement benchmark on 1,500 OpenThoughts-114k math problems. Efficiency rises sharply and accuracy climbs at every size, but the small consistent dip in step recall already hints at over-compression risk."
+      caption="Self-refinement results on 1,500 OpenThoughts-114k math problems. Efficiency and accuracy rise across all four sizes, while the slight dip in step recall flags occasional omission of key intermediate steps."
       columns={[
         { key: 'model', label: 'Model' },
         { key: 'acc', label: 'Accuracy', numeric: true },
@@ -175,51 +163,50 @@ const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     />
 
     <p>
-      Self-refinement is a surprisingly strong test-time compressor: every model drops from roughly 6–8k tokens
-      to 1.2–1.4k (<strong>78–83% shorter</strong>) while final accuracy rises by <strong>+1.0 to +6.0
-      points</strong>. Look closely at the step-recall column, though: recall slips modestly across all four
-      sizes (<M>{'0.84\\text{–}0.93 \\to 0.76\\text{–}0.87'}</M>), flagging that even clean rewrites occasionally
-      drop a key intermediate check.
+      Same-model rewriting cuts traces from roughly 6–8k tokens down to 1.2–1.4k (78–83% shorter) while raising
+      final-answer accuracy by +1.0 to +6.0 points across every size. Step recall stays high, though it drops
+      consistently across all four models (<M>{'0.84\\text{–}0.93 \\to 0.76\\text{–}0.87'}</M>), showing that
+      heavy compression sometimes drops an intermediate step that harder problems rely on.
     </p>
 
-    <H2 id="distill">Implicit on-policy distillation</H2>
+    <H2 id="distill">On-policy self-distillation</H2>
     <p>
-      Rewriting at inference time still runs the model twice—paying the full overthinking bill before trimming
-      it. To get conciseness on the <em>first pass</em>, we distill the rewrite behavior back into the student’s
-      weights using token-level <strong>on-policy distillation</strong> <Cite ids={[9, 10]} />.
+      Rewriting at test time still requires generating the long trace first, so you pay twice. To fold
+      conciseness into single-pass generation, I use token-level on-policy distillation <Cite ids={[9, 10]} />.
     </p>
     <p>
-      The trick is <strong>implicit rewriting</strong>. Teacher and student start as the exact same model; the
-      teacher stays frozen while the student updates. For each training problem <M>x</M>, we precompute one
-      offline baseline trace <M>{'t_{\\text{static}}(x)'}</M>. During training, the student generates a live
-      rollout <M>y</M> seeing only the bare problem. We never sample a rewrite from the teacher—instead, we feed
-      the teacher the rewrite prompt plus <M>{'t_{\\text{static}}(x)'}</M> and ask it to <em>score</em> the
-      student’s own tokens <M>y</M> in a single forward pass.
+      Student and teacher start from identical weights; the teacher remains frozen while the student updates.
+      Before training starts, the initial model generates one offline baseline trace <M>{'t_{\\text{static}}(x)'}</M>{' '}
+      for each training problem <M>x</M>. During training, the student sees only the bare problem and samples a
+      live completion <M>y</M>. The teacher never generates a rewrite; instead, it receives the rewrite prompt
+      together with <M>{'t_{\\text{static}}(x)'}</M> and scores the student’s own tokens <M>y</M> in a single
+      forward pass (implicit rewriting).
     </p>
 
     <Figure
       n={3}
-      caption="The implicit on-policy self-distillation loop. Because the teacher conditions on extra context the student never sees at inference time, this is context distillation pressed directly into the student’s default weights."
+      caption="The on-policy self-distillation loop. Because the teacher conditions on extra context the student never sees at inference time, this presses a context-conditioned teacher into a bare-prompt student."
     >
       <DistillLoopDiagram />
     </Figure>
 
     <p>
-      At every token position <M>t</M> along the student’s live prefix, we minimize the reverse-KL divergence
-      from the student <M>{'\\pi_\\theta'}</M> to the rewrite-conditioned teacher{' '}
-      <M>{'\\pi_{\\text{teach}}'}</M>:
+      At each token position <M>t</M> along the student’s rollout, we minimize reverse KL divergence from the
+      student <M>{'\\pi_\\theta'}</M> to the rewrite-conditioned teacher <M>{'\\pi_{\\text{teach}}'}</M>:
     </p>
 
     <Eq>{String.raw`\mathcal{L}(\theta) = \mathbb{E}_{y \sim \pi_\theta(\cdot \mid x)}\!\left[\sum_{t=1}^{|y|} D_{\mathrm{KL}}\!\Big(\pi_\theta(\cdot \mid x, y_{<t}) \;\big\|\; \pi_{\mathrm{teach}}\big(\cdot \mid p_{\mathrm{rewrite}}(x, t_{\mathrm{static}}), y_{<t}\big)\Big)\right]`}</Eq>
 
     <p>
-      Staying on-policy guarantees that the student gets dense, token-level feedback on the exact prefixes it
-      actually produces—avoiding the exposure bias of offline fine-tuning—while requiring no ground-truth
-      answers and no separate reward model <Cite ids={[11]} />.
+      Because the teacher grades the student’s live prefixes, every token receives a dense directional update on
+      states the student visits during inference, without any ground-truth answer or reward model{' '}
+      <Cite ids={[11]} />. Reverse KL is mode-seeking, which suits rewriting: many valid shorter phrasings exist,
+      and committing to one consistent concise continuation works better than spreading probability across all of
+      them.
       <Sidenote n={3}>
-        In practice, reverse KL is computed over the teacher’s <code>top-k = 512</code> logits per position
-        (zeroing the tail before softmax) to cut memory and focus gradients on plausible continuations. All four
-        models trained for 100 steps with AdamW (<M>{'\\text{lr} = 10^{-5}'}</M>, global batch 64).
+        Reverse KL is computed over the teacher’s top 512 logits per position (zeroing the tail before softmax)
+        to save memory and keep gradients focused on plausible tokens. Each model trained for 100 steps with
+        AdamW (<M>{'\\text{lr} = 10^{-5}'}</M>, global batch size 64).
       </Sidenote>
     </p>
 
@@ -229,25 +216,25 @@ const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
 
     <H2 id="results">What transfers into the weights</H2>
     <p>
-      After 100 training steps, conciseness clearly moves into the weights. On a 128-problem held-out
-      OpenThoughts validation split, token usage falls by <strong>40–60%</strong> with no accuracy drop.
+      After 100 training steps, the shorter style moves into single-pass generation. On a 128-problem held-out
+      OpenThoughts validation split, distilled checkpoints use 40–60% fewer tokens with no accuracy drop.
     </p>
     <p>
-      Evaluating out-of-distribution on <strong>MATH500</strong> and competition-hard <strong>AIME2025</strong>{' '}
-      (Avg@4, 16,384-token limit) reveals a sharper, more honest picture: <em>length transfers cleanly, but
-      adaptivity transfers only partway.</em>
+      Downstream math benchmarks (MATH500 and AIME2025, evaluated at Avg@4 with a 16,384-token limit) show a
+      mixed transfer: trace length drops reliably everywhere (28–46% fewer tokens), while accuracy slips on both
+      benchmarks, slightly on MATH500 and noticeably on the harder AIME2025 problems.
     </p>
 
     <Figure
       n={4}
-      caption="Baseline → distilled shift across Qwen3 sizes (Avg@4). On MATH500, the 14B arrow moves nearly horizontally left (−34.5% tokens for −0.9 pp). On harder AIME2025, every model loses accuracy, though scale steadily flattens the drop."
+      caption="Baseline to distilled shift across Qwen3 sizes (Avg@4). On MATH500, Qwen3-14B moves nearly straight left (−34.5% tokens for −0.9 pp). On AIME2025 every model loses accuracy, though larger models lose less."
     >
       <DistillationTradeoffFigure />
     </Figure>
 
     <Table
       n={2}
-      caption="Baseline vs. distilled checkpoints on MATH500 and AIME2025 (Avg@4, max 16,384 tokens). Larger models compress slightly less aggressively—and preserve markedly more accuracy."
+      caption="Baseline vs. distilled checkpoints on MATH500 and AIME2025 (Avg@4, 16,384-token limit). Larger models compress somewhat less aggressively and keep more accuracy."
       columns={[
         { key: 'model', label: 'Model' },
         { key: 'mAcc', label: 'MATH500 acc', numeric: true },
@@ -263,27 +250,30 @@ const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       ]}
     />
 
-    <Note label="Scale fixes two things at once">
+    <Note label="How scale changes the trade-off">
       <p>
-        As model size grows from 1.7B to 14B, the accuracy drop shrinks by 6× on MATH500 (−5.6 → −0.9 pp) and
-        by nearly 40% on AIME2025 (−13.5 → −8.3 pp). Two forces work together: larger models are better
-        self-editors—producing cleaner teacher log-probabilities—and they compress <em>less recklessly</em>{' '}
-        (−28.4% on AIME at 14B vs. −43.5% at 1.7B), keeping more of the verification budget hard problems need.
+        From 1.7B to 14B, the accuracy gap narrows from −5.6 to −0.9 points on MATH500 and from −13.5 to −8.3
+        points on AIME2025. Larger models appear to help in two ways: the rewrite-conditioned teacher produces
+        better token-level guidance, and larger students compress less aggressively (−28.4% on AIME at 14B vs.
+        −43.5% at 1.7B), keeping more of the checking steps hard problems need.
       </p>
     </Note>
 
-    <H2 id="limits">Where conciseness still hurts</H2>
+    <H2 id="limits">Open questions</H2>
     <p>
-      The split between MATH500 (−0.9 pp at 14B) and AIME2025 (−8.3 pp at 14B) pinpoints the exact remaining
-      challenge. In this 100-step setup, the student mostly learns a uniformly terser default voice rather than
-      knowing when to stop compressing and dig deeper. That echoes the slight step-recall drop already visible
-      in Table 1.
+      The gap between MATH500 (−0.9 pp at 14B) and AIME2025 (−8.3 pp at 14B) points to the main limitation of
+      this 100-step setup: the student mostly learns a uniformly shorter default style rather than deciding
+      problem by problem when to keep exploring. That matches the modest step-recall drop already visible in
+      Table 1.
     </p>
-    <ul>
-      <li><strong>Training distribution:</strong> training on harder, more diverse problems—not just OpenThoughts math—should expose the student to cases where the rewrite teacher actually <em>expands</em> traces rather than always trimming them.</li>
-      <li><strong>Static teacher context:</strong> refreshing <M>{'t_{\\text{static}}(x)'}</M> during training (rather than keeping one initial frozen rollout) could prevent the teacher from over-penalizing useful exploration once the student is already terse.</li>
-      <li><strong>Closing the loop with diagnostics:</strong> monitoring step-level recall alongside token length during training can separate genuinely adaptive compression from blind shortening before downstream accuracy erodes.</li>
-    </ul>
+    <p>
+      Three follow-ups look worth testing next. Training on harder and more varied problems beyond OpenThoughts
+      math would give the rewrite teacher more instances where it expands reasoning rather than mostly trimming
+      it. Refreshing <M>{'t_{\\text{static}}(x)'}</M> during training could stop the teacher from pushing an
+      already-concise student even shorter. Finally, tracking step-level recall alongside token length during
+      training would make it easier to tell adaptive compression apart from blind shortening before downstream
+      accuracy drops.
+    </p>
 
     <References refs={THESIS_REFS} bibtex={THESIS_BIBTEX} />
   </Article>

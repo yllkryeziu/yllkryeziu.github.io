@@ -41,7 +41,7 @@ const QUERY_CASES: {
   {
     query: 'parse_request',
     label: 'parse_request',
-    explain: 'Intersecting all 11 trigrams narrows the search straight to file 0—skipping files 1 and 2 without reading a byte of them.',
+    explain: 'Intersecting all 11 trigrams narrows the search to file 0 without reading files 1 or 2.',
   },
   {
     query: 'read_file',
@@ -51,7 +51,7 @@ const QUERY_CASES: {
   {
     query: 're',
     label: 're (too short for a trigram)',
-    explain: 'A 2-character query has no trigram of its own, so Ferret takes the union of every indexed trigram containing "re"—still pruning chunks that never contain it.',
+    explain: 'A 2-character query has no trigram of its own, so Ferret unions every indexed trigram containing "re", still skipping chunks that never contain it.',
   },
 ];
 
@@ -338,8 +338,8 @@ export const TopKFigure: React.FC = () => {
       </div>
 
       <p className="distill-readout" aria-live="polite">
-        <strong>{BOUND_MODES[mode]}:</strong> verifies <strong>{run.verifiedCount}</strong> of {TOPK_DOCS.length} files
-        and skips <strong>{run.skippedCount}</strong> completely—producing the exact same top 3 every time.
+        {BOUND_MODES[mode]}: verifies {run.verifiedCount} of {TOPK_DOCS.length} files
+        and skips {run.skippedCount}, returning the same top 3.
       </p>
     </div>
   );
@@ -432,7 +432,7 @@ export const BarrierFigure: React.FC = () => (
       <ol>
         <li><span className="ft-tl-t">0.0 ms</span><span>Agent renames <code>parse_req</code> in <code>parse.c</code>.</span></li>
         <li><span className="ft-tl-t">0.4 ms</span><span>Agent searches for remaining callers.</span></li>
-        <li><span className="ft-tl-t">0.9 ms</span><span className="bad-txt">Index hasn’t heard from macOS yet—reports <code>parse.c</code> as still broken.</span></li>
+        <li><span className="ft-tl-t">0.9 ms</span><span className="bad-txt">Index has not heard from macOS yet and reports <code>parse.c</code> as still matching.</span></li>
         <li><span className="ft-tl-t">11.2 ms</span><span>FSEvents notice arrives too late.</span></li>
       </ol>
     </div>
@@ -443,7 +443,7 @@ export const BarrierFigure: React.FC = () => (
         <li><span className="ft-tl-t">0.0 ms</span><span>Agent renames <code>parse_req</code> in <code>parse.c</code>.</span></li>
         <li><span className="ft-tl-t">0.4 ms</span><span>Search writes a cookie file and waits.</span></li>
         <li><span className="ft-tl-t">11.2 ms</span><span><code>parse.c</code> notice arrives; new blob indexed.</span></li>
-        <li><span className="ft-tl-t">11.6 ms</span><span>Cookie notice arrives—all prior edits are in.</span></li>
+        <li><span className="ft-tl-t">11.6 ms</span><span>Cookie notice arrives; all prior edits are in.</span></li>
         <li><span className="ft-tl-t">12.1 ms</span><span className="good-txt">Search returns only real remaining callers.</span></li>
       </ol>
     </div>

@@ -41,7 +41,7 @@ const EXAMPLES: Record<'easy' | 'hard', {
     rewritten: [
       { kind: 'core', text: 'With roots r, s: rs = 12, k = −(r + s), and |r − s| ≤ 4.' },
       { kind: 'added', text: 'Positive pairs (2,6) and (3,4) give k = −8 and k = −7.' },
-      { kind: 'added', text: 'Wait—negative factor pairs (−2,−6) and (−3,−4) also multiply to +12, giving k = 8 and k = 7.' },
+      { kind: 'added', text: 'Negative factor pairs (−2,−6) and (−3,−4) also multiply to +12, giving k = 8 and k = 7.' },
       { kind: 'core', text: 'All valid integers: k ∈ {−8, −7, 7, 8}.' },
     ],
   },
@@ -124,8 +124,7 @@ export const RewriteBenchmarkChart: React.FC = () => {
           <div className="th-bench-head">
             <strong>{r.model}</strong>
             <span>
-              {r.red} tokens · accuracy {r.accOrig.toFixed(1)}% →{' '}
-              <strong>{r.accRew.toFixed(1)}%</strong> (+{(r.accRew - r.accOrig).toFixed(1)} pp)
+              {r.red} tokens · accuracy {r.accOrig.toFixed(1)}% → {r.accRew.toFixed(1)}% (+{(r.accRew - r.accOrig).toFixed(1)} pp)
             </span>
           </div>
           <div className="th-bench-bar-row">
@@ -214,7 +213,7 @@ export const DistillLoopDiagram: React.FC = () => (
     </text>
 
     <text x="330" y="258" fill="var(--color-text-muted)" fontSize="11.5" textAnchor="middle" fontFamily="var(--font-sans)">
-      Dense token-level supervision on prefixes the student actually visits — no labels, no reward model.
+      Dense token-level supervision on prefixes the student visits, with no labels or reward model.
     </text>
   </svg>
 );

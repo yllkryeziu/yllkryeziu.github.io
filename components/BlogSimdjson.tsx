@@ -1,5 +1,5 @@
 import React from 'react';
-import Article, { H2, H3, KeyStats, Note, Sidenote } from './post/Article';
+import Article, { H2, H3, Note, Sidenote } from './post/Article';
 import Figure from './post/Figure';
 import Table from './post/Table';
 import Code from './post/Code';
@@ -16,12 +16,12 @@ const meta = POST_BY_SLUG.simd;
 
 const TOC = [
   { id: 'why-simd', label: 'Why scalar JSON parsers stall' },
-  { id: 'boundary', label: 'Crossing JNI: the 10 ns rule' },
+  { id: 'boundary', label: 'The JNI boundary and its cost' },
   { id: 'honest', label: 'Making the benchmark honest' },
-  { id: 'results', label: 'Throughput, zero-copy & allocation' },
-  { id: 'tail', label: 'The tail prediction that failed' },
-  { id: 'pipeline', label: 'Where the bottleneck moved' },
-  { id: 'limits', label: 'When JNI is worth the weight' },
+  { id: 'results', label: 'Throughput, zero-copy, and allocation' },
+  { id: 'tail', label: 'Tail latency and a failed prediction' },
+  { id: 'pipeline', label: 'Pipeline shares and scaling' },
+  { id: 'limits', label: 'When JNI is worth it' },
 ];
 
 interface PostProps {
@@ -138,61 +138,50 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     repo={meta.repo}
     toc={TOC}
   >
-    <KeyStats
-      items={[
-        { label: 'Corpus speedup', value: `${aggregateSpeedup.toFixed(1)}×`, sub: `${mb(bestNative)} vs. ${mb(bestJvm)} MB/s (Jackson stream)` },
-        { label: 'JNI crossing', value: `${crossingNanos.toFixed(1)} ns`, sub: `breaks even at ~${breakEvenBytes.toFixed(0)} bytes` },
-        { label: 'Heap allocated', value: `${allocationMean('simdjson-jni-direct', 'alloc_bytes_per_op').toFixed(0)} B`, sub: `vs. ${(allocationMean('jackson-tree', 'alloc_bytes_per_op') / 1e6).toFixed(1)} MB for Jackson tree` },
-        { label: '16-thread peak', value: `${(scaling['simdjson-jni-direct']['16'].mb_per_second / 1000).toFixed(1)} GB/s`, sub: `${scaling['simdjson-jni-direct']['16'].scaling_vs_1_thread.toFixed(1)}× linear scaling` },
-      ]}
-    />
-
     <H2 id="why-simd">Why scalar JSON parsers stall</H2>
     <p>
       At Porsche Informatik I worked on a Java platform ingesting vehicle data feeds across Volkswagen Group
-      brands. Turning raw JSON bytes into typed objects burned enough CPU that we moved the parser into C++
-      behind JNI. Those production numbers aren’t mine to publish, so I rebuilt the exact architecture on public
-      datasets—measuring every piece of the JNI boundary instead of guessing what it costs.
+      brands. Turning raw JSON bytes into objects spent enough CPU that we moved the parser into a C++ module
+      called over JNI. Those internal numbers cannot be published, so I rebuilt the same bridge on public
+      datasets and a reproducible JMH harness to measure what the JNI boundary costs directly.
     </p>
     <p>
-      A conventional JSON parser is a byte-by-byte state machine: read a byte, branch on what it is, and
-      frequently allocate a heap object. On a modern CPU that loop hits two walls. First,{' '}
-      <strong>unpredictable branches</strong>: where the next quote, comma, or colon falls belongs to the data,
-      so the branch predictor cannot learn it, and JSON hands it a fresh guess every few bytes. Second,{' '}
-      <strong>allocation churn</strong>: a tree parser materializes a node per value that must be zeroed,
-      written, traced, and collected.
+      A standard JSON parser walks bytes one at a time, branching on each character and often allocating objects
+      as it goes. Because the position of the next quote, comma, or colon comes from the input data, the CPU’s
+      branch predictor has little to learn, and JSON triggers a branch every few bytes. Tree parsers also
+      allocate a heap node for every value, creating sustained work for the garbage collector.
     </p>
     <p>
-      <code>simdjson</code> flips the question <Cite ids={[1]} />. Instead of branching on one byte at a time,
-      it loads 32 or 64 bytes into a vector register and asks in parallel: <em>which bytes are quotes? which are
-      structural?</em> A single prefix-XOR over the quote bitmask identifies every byte inside a string, masking
-      out fake punctuation in one straight-line instruction—with zero per-byte branches.
+      <code>simdjson</code> restructures stage one into straight-line vector operations <Cite ids={[1]} />.
+      Instead of testing bytes individually, it loads 32 or 64 bytes into a SIMD register and builds bitmasks for
+      quotes and structural characters in parallel. A carry-less multiply computes a prefix-XOR over the quote
+      bitmask to mark every byte inside a string, clearing structural characters that sit inside quotes without a
+      single per-byte branch.
       <Sidenote n={1}>
-        The same branchless vector trick validates UTF-8 across the entire input in well under one instruction
-        per byte <Cite ids={[2]} />.
+        The same vector approach validates UTF-8 across the input in well under one instruction per byte{' '}
+        <Cite ids={[2]} />.
       </Sidenote>
-      {' '}Try editing the JSON below or picking a tricky preset:
     </p>
 
     <Figure
       n={1}
-      caption="Interactive Stage-1 SIMD classification. Notice how prefix-XOR over the unescaped-quote bitmask automatically masks out colons or commas hiding inside strings, producing a compact structural index with zero branches."
+      caption="Stage-1 SIMD byte classification. Prefix-XOR over the unescaped-quote mask identifies interior string bytes and strips structural characters inside quotes, producing the structural index with no per-byte branches."
     >
       <ClassificationFigure />
     </Figure>
 
-    <H2 id="boundary">Crossing JNI: the 10 ns rule</H2>
+    <H2 id="boundary">The JNI boundary and its cost</H2>
     <p>
-      Java services have two ways to hand bytes to C++ over JNI, and they are not equivalent <Cite ids={[4]} />.
-      Passing a managed <code>byte[]</code> through <code>GetByteArrayElements</code> lets the JVM copy the
-      entire array so the garbage collector stays free to relocate heap objects. Passing a{' '}
-      <code>ByteBuffer.allocateDirect</code> keeps the bytes off-heap in memory the GC never touches;{' '}
-      <code>GetDirectBufferAddress</code> hands C++ the raw pointer directly.
+      JNI gives Java two ways to pass bytes to native C++ code <Cite ids={[4]} />. Passing a managed{' '}
+      <code>byte[]</code> through <code>GetByteArrayElements</code> allows the JVM to copy the whole array so the
+      garbage collector remains free to relocate heap objects while native code runs. Allocating with{' '}
+      <code>ByteBuffer.allocateDirect</code> places the bytes off-heap where the collector cannot move them, and{' '}
+      <code>GetDirectBufferAddress</code> hands C++ that raw pointer directly.
     </p>
 
     <Figure
       n={2}
-      caption="Direct off-heap buffer vs. managed byte[]. On this OpenJDK 21 runtime, GetByteArrayElements reported isCopy = true at every payload size tested from 16 B to 8 MiB."
+      caption="Off-heap direct buffer vs. managed byte[]. On this OpenJDK 21 runtime, GetByteArrayElements returned isCopy = true at every payload size tested from 16 B to 8 MiB."
     >
       <MemoryFigure />
     </Figure>
@@ -200,82 +189,81 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     <Code language="java" file="src/main/java/dev/yll/simdjsonjni/SimdJson.java">{JAVA_SIDE}</Code>
     <Code language="cpp" file="native/simdjson_jni.cpp">{NATIVE_SIDE}</Code>
 
-    <H3>A cost model before measuring</H3>
+    <H3>Cost model and call frequency</H3>
     <p>
       Let <M>n</M> be the payload size in bytes, <M>{'B_{\\text{java}}'}</M> and{' '}
-      <M>{'B_{\\text{parse}}'}</M> the two parsers’ bandwidths, and <M>C</M> the fixed cost of crossing JNI once:
+      <M>{'B_{\\text{parse}}'}</M> the two parsers’ bandwidths, and <M>C</M> the fixed cost of a single JNI call:
     </p>
     <Eq>{String.raw`T_{\text{java}}(n) = \frac{n}{B_{\text{java}}} \qquad T_{\text{direct}}(n) = C + \frac{n}{B_{\text{parse}}} \qquad \Longrightarrow \qquad n^{*} = \frac{C}{\frac{1}{B_{\text{java}}} - \frac{1}{B_{\text{parse}}}}`}</Eq>
     <p>
-      Measuring a no-op JNI call via JMH gives <M>{`C = ${crossingNanos.toFixed(2)}\\ \\text{ns}`}</M> (against{' '}
+      In JMH, an empty JNI call averages <M>{`${crossingNanos.toFixed(2)}\\ \\text{ns}`}</M> (against{' '}
       <M>{`${javaCallNanos.toFixed(2)}\\ \\text{ns}`}</M> for a plain Java call). Plugging in our measured
-      corpus bandwidths (<M>{`${mb(bestJvm)}`}</M> vs. <M>{`${mb(bestNative)}\\ \\text{MB/s}`}</M>) puts the
-      break-even payload at roughly <strong>{breakEvenBytes.toFixed(0)} bytes</strong>. For any real JSON
-      document, a single crossing is effectively free.
+      aggregate bandwidths (<M>{`${mb(bestJvm)}`}</M> and <M>{`${mb(bestNative)}\\ \\text{MB/s}`}</M>) yields a
+      break-even payload around {breakEvenBytes.toFixed(0)} bytes. For any realistic document, a single crossing
+      costs almost nothing.
     </p>
     <p>
-      The trap is <strong>call frequency</strong>. Enter native code once per 4,096-record batch and JNI takes{' '}
-      {pct(amortization.crossing_share_of_pipeline_batch_api, 4)} of the pipeline. Enter native code once per
-      extracted field ({num(amortization.crossings_per_batch_if_one_per_field)} calls) and JNI alone eats{' '}
-      {amortization.crossing_overhead_micros_if_one_per_field.toFixed(0)} µs (
-      {pct(amortization.crossing_share_of_pipeline_if_one_per_field)} of the entire pipeline):
+      Call frequency is what makes JNI expensive. Entering native code once per 4,096-record batch spends{' '}
+      {pct(amortization.crossing_share_of_pipeline_batch_api, 4)} of total pipeline time on the boundary.
+      Entering native code once per extracted field ({num(amortization.crossings_per_batch_if_one_per_field)}{' '}
+      crossings) spends {amortization.crossing_overhead_micros_if_one_per_field.toFixed(0)} µs, or{' '}
+      {pct(amortization.crossing_share_of_pipeline_if_one_per_field)} of the entire pipeline, just crossing back
+      and forth:
     </p>
 
     <Figure
       n={3}
-      caption="JNI boundary overhead across four API granularities on the 4,096-record EPA vehicle pipeline (measured 10.15 ns per crossing, 4.59 ms full pipeline)."
+      caption="JNI overhead across four API granularities on the 4,096-record EPA vehicle pipeline (10.15 ns per crossing, 4.59 ms full pipeline)."
     >
       <AmortizationFigure />
     </Figure>
 
-    <Note label="The actual design rule">
+    <Note label="API shape over JNI overhead">
       <p>
-        The JNI boundary is cheap; crossing it in a tight loop is not. At {crossingNanos.toFixed(1)} ns per
-        call, cross once per request or once per batch—never once per JSON field. The constraint belongs to your
-        API shape, not JNI itself.
+        At {crossingNanos.toFixed(1)} ns per call, crossing into native code once per request or once per batch
+        is negligible, while crossing once per field adds up quickly. The design constraint sits in how the API
+        batches work across the boundary.
       </p>
     </Note>
 
     <H2 id="honest">Making the benchmark honest</H2>
     <p>
-      Parser benchmarks are notoriously easy to rig accidentally. <code>simdjson</code>’s On Demand API is lazy:
-      hand it bytes without touching values and it skips almost all parsing, reporting a phantom speedup. To
-      force identical work, every engine in this harness must compute the same 64-bit FNV-1a checksum in
-      document order over every container boundary, key and unescaped string UTF-8 length, <code>int64</code>{' '}
-      integer bits, raw IEEE-754 double bits, booleans, and nulls.
+      <code>simdjson</code>’s On Demand API parses lazily: handing it a buffer without reading values skips most
+      of the work and inflates reported throughput. To force all four engines to do identical work, the harness
+      requires every engine to compute the same 64-bit FNV-1a checksum in document order over every container
+      boundary, key and unescaped string UTF-8 length, <code>int64</code> integer bits, raw IEEE-754 double bits,
+      booleans, and nulls.
     </p>
     <p>
-      Before a single timer starts, all four engines must agree bit-for-bit across all{' '}
-      <strong>{EQ.datasets.length} datasets</strong>—including <code>canada.json</code>, which is megabytes of
-      floating-point coordinates where subtle parser disagreements usually hide. Result:{' '}
-      <strong>{EQ.mismatches} mismatches</strong>.
+      Before any timing begins, all four engines must match bit-for-bit across all {EQ.datasets.length} datasets,
+      including <code>canada.json</code> (several megabytes of floating-point coordinates where float parsers
+      often disagree). Every dataset matched with {EQ.mismatches} mismatches.
       <Sidenote n={2}>
-        Test bed: {ENV.toolchain['cpu.brand']} ({ENV.toolchain['cpu.logical']} logical cores), OpenJDK{' '}
-        {ENV.jvm['java.runtime.version']} (<code>{ENV.toolchain['jvm.flags']}</code>), Jackson{' '}
-        {ENV.toolchain['jackson.version']}, simdjson {ENV.simdjson.version} running its{' '}
-        <strong>{ENV.simdjson.active_implementation}</strong> AVX-512 kernel compiled with{' '}
-        <code>{ENV.toolchain['native.tuning_flag']}</code>. JMH {ENV.toolchain['jmh.version']} (3 forks, 5
-        warmup, 10 measurement iterations; ± values are 99.9% confidence half-widths).
+        Hardware and toolchain: {ENV.toolchain['cpu.brand']} ({ENV.toolchain['cpu.logical']} logical cores),
+        OpenJDK {ENV.jvm['java.runtime.version']} (<code>{ENV.toolchain['jvm.flags']}</code>), Jackson{' '}
+        {ENV.toolchain['jackson.version']}, and simdjson {ENV.simdjson.version} running its{' '}
+        {ENV.simdjson.active_implementation} AVX-512 kernel compiled with{' '}
+        <code>{ENV.toolchain['native.tuning_flag']}</code>. JMH {ENV.toolchain['jmh.version']} ran 3 forks, 5
+        warmup iterations, and 10 measurement iterations; ± values are 99.9% confidence half-widths.
       </Sidenote>
-      {' '}The corpus pairs standard <code>simdjson-data</code> payloads <Cite ids={[8]} /> with a live NHTSA
-      vPIC API response and a {num((69781988 / 1e6) | 0)} MB NDJSON feed built from EPA vehicle data{' '}
-      <Cite ids={[9]} /> to mirror the automotive workload.
+      {' '}The benchmark combines the standard <code>simdjson-data</code> corpus <Cite ids={[8]} /> with a live
+      NHTSA vPIC API response and a {num((69781988 / 1e6) | 0)} MB NDJSON vehicle feed built from EPA data{' '}
+      <Cite ids={[9]} />.
     </p>
 
-    <H2 id="results">Throughput, zero-copy &amp; allocation</H2>
+    <H2 id="results">Throughput, zero-copy, and allocation</H2>
     <p>
-      Aggregated over total corpus bytes divided by total time, zero-copy <code>simdjson</code> hits{' '}
-      <strong>{mb(bestNative)} MB/s</strong> against <strong>{mb(bestJvm)} MB/s</strong> for Jackson streaming—a{' '}
-      <strong>{aggregateSpeedup.toFixed(2)}×</strong> speedup. Document shape drives a wide spread, from{' '}
-      <strong>{minSpeedup.toFixed(2)}×</strong> on <code>{minSpeedupDataset.replace('.json', '')}</code>{' '}
-      (heavy string escapes kick simdjson off its fast path) to <strong>{maxSpeedup.toFixed(2)}×</strong> on{' '}
-      <code>{maxSpeedupDataset.replace('.json', '')}</code> (dense floats where simdjson’s fast float parser
-      dominates).
+      Weighted by total bytes divided by total time across the corpus, zero-copy <code>simdjson</code> reaches{' '}
+      {mb(bestNative)} MB/s compared with {mb(bestJvm)} MB/s for Jackson streaming, a factor of{' '}
+      {aggregateSpeedup.toFixed(2)}. Per-file speedups span from {minSpeedup.toFixed(2)}× on{' '}
+      <code>{minSpeedupDataset.replace('.json', '')}</code> (dense escape sequences push simdjson off its fast
+      string path) to {maxSpeedup.toFixed(2)}× on <code>{maxSpeedupDataset.replace('.json', '')}</code> (heavy
+      floating-point numbers where simdjson’s float parser pulls far ahead).
     </p>
 
     <Table
       n={1}
-      caption="Single-threaded parse throughput (MB/s, ± 99.9% CI). Speedup compares zero-copy native against the fastest JVM engine on each file (always Jackson streaming)."
+      caption="Single-threaded parse throughput (MB/s, ± 99.9% CI). Speedup compares zero-copy native against the faster JVM engine on each document (Jackson streaming in every case)."
       columns={[
         { key: 'ds', label: 'Dataset' },
         { key: 'size', label: 'Size', numeric: true },
@@ -304,19 +292,19 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       })}
     />
 
-    <H3>What zero-copy is actually worth</H3>
+    <H3>What zero-copy contributes</H3>
     <p>
-      Direct buffers often get credited as the secret sauce behind JNI performance. Comparing the zero-copy
-      bridge directly against the copying bridge puts that in perspective: the zero-copy premium runs from{' '}
-      <strong>{pct(zeroCopy[zeroCopy.length - 1].gain)}</strong> to{' '}
-      <strong>{pct(zeroCopy[0].gain)}</strong>. Because <code>memcpy</code> runs at tens of GB/s while parsing
-      runs at 1–4 GB/s, skipping the copy matters most on the fastest-parsing files—yet the vast majority of the{' '}
-      {aggregateSpeedup.toFixed(1)}× speedup comes from SIMD parsing itself, not avoiding the copy.
+      Direct buffers are often credited as the main reason native bridges are fast. Comparing the zero-copy
+      bridge directly against the copying bridge shows a smaller effect: +{pct(zeroCopy[zeroCopy.length - 1].gain)}{' '}
+      to +{pct(zeroCopy[0].gain)}. Since <code>memcpy</code> runs at tens of GB/s while JSON parsing runs at
+      1–4 GB/s, the copy is a small fraction of parse time on most payloads and grows only on the fastest-parsing
+      files. Direct buffers are cheap to adopt and worth using, though the bulk of the{' '}
+      {aggregateSpeedup.toFixed(1)}× speedup comes from SIMD parsing itself.
     </p>
 
     <Figure
       n={4}
-      caption="Throughput gain of GetDirectBufferAddress over GetByteArrayElements on identical documents. Zero-copy is cheap to adopt and clearly worth having, but it is a few-percent polish on top of an algorithmic win."
+      caption="Throughput gain of GetDirectBufferAddress over GetByteArrayElements on identical documents."
     >
       <BarChart
         title="Zero-copy premium by document"
@@ -333,26 +321,22 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       />
     </Figure>
 
-    <H3>The real operational prize: allocation</H3>
+    <H3>Heap allocation</H3>
     <p>
-      Throughput headlines the benchmark, but heap allocation is what decides how a JVM service ages under
-      sustained traffic. Across the corpus, Jackson’s tree parser allocates{' '}
-      <strong>{(allocationMean('jackson-tree', 'alloc_bytes_per_op') / 1e6).toFixed(1)} MB</strong> of Java
-      heap per parse ({allocationMean('jackson-tree', 'alloc_bytes_per_input_byte').toFixed(1)} bytes per input
-      byte), triggering {allocationMean('jackson-tree', 'gc_count').toFixed(0)} garbage collections in the
-      measurement window. Zero-copy <code>simdjson</code> allocates{' '}
-      <strong>{allocationMean('simdjson-jni-direct', 'alloc_bytes_per_op').toFixed(0)} bytes</strong>—a
-      constant handle independent of file size—and <strong>zero</strong> GCs. That is roughly a{' '}
-      <strong>
-        {num(Math.round(allocationMean('jackson-tree', 'alloc_bytes_per_op') / allocationMean('simdjson-jni-direct', 'alloc_bytes_per_op') / 1000) * 1000)}
-        :1
-      </strong>{' '}
-      allocation reduction.
+      Allocation separates the engines far more sharply than throughput. Averaged over the corpus, Jackson’s tree
+      parser allocates {(allocationMean('jackson-tree', 'alloc_bytes_per_op') / 1e6).toFixed(1)} MB of Java heap
+      per parse ({allocationMean('jackson-tree', 'alloc_bytes_per_input_byte').toFixed(1)} bytes per input byte),
+      causing {allocationMean('jackson-tree', 'gc_count').toFixed(0)} garbage collections during measurement.
+      Zero-copy <code>simdjson</code> allocates{' '}
+      {allocationMean('simdjson-jni-direct', 'alloc_bytes_per_op').toFixed(0)} bytes per parse (a fixed handle
+      regardless of payload size) and zero garbage collections, roughly a{' '}
+      {num(Math.round(allocationMean('jackson-tree', 'alloc_bytes_per_op') / allocationMean('simdjson-jni-direct', 'alloc_bytes_per_op') / 1000) * 1000)}
+      :1 drop in heap traffic.
     </p>
 
     <Table
       n={2}
-      caption="Java heap allocated per parse (JMH gc profiler, corpus mean)."
+      caption="Java heap allocated per parse (JMH gc profiler, averaged across the corpus)."
       columns={[
         { key: 'engine', label: 'Engine' },
         { key: 'perop', label: 'Heap / parse', numeric: true },
@@ -372,19 +356,18 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       }))}
     />
 
-    <H2 id="tail">The tail prediction that failed</H2>
+    <H2 id="tail">Tail latency and a failed prediction</H2>
     <p>
-      Over a 256-record NDJSON batch of real EPA vehicle entries (hundreds of thousands of JMH{' '}
-      <code>SampleTime</code> observations), p99 latency drops from{' '}
-      <strong>{latency['jackson-stream'].p99_micros.toFixed(0)} µs</strong> to{' '}
-      <strong>{latency['simdjson-jni-direct'].p99_micros.toFixed(0)} µs</strong>—a{' '}
+      Over a fixed 256-record NDJSON batch of EPA vehicle entries (hundreds of thousands of JMH{' '}
+      <code>SampleTime</code> samples), p99 drops from {latency['jackson-stream'].p99_micros.toFixed(0)} µs to{' '}
+      {latency['simdjson-jni-direct'].p99_micros.toFixed(0)} µs, a{' '}
       {(latency['jackson-stream'].p99_micros / latency['simdjson-jni-direct'].p99_micros).toFixed(1)}×
-      reduction, mirrored at p99.9.
+      reduction, with p99.9 falling by a similar factor.
     </p>
 
     <Table
       n={3}
-      caption="Per-batch parse latency in microseconds (256-record EPA vehicle NDJSON batch, JMH SampleTime)."
+      caption="Per-batch parse latency in microseconds over 256 EPA vehicle NDJSON records (JMH SampleTime)."
       columns={[
         { key: 'engine', label: 'Engine' },
         { key: 'p50', label: 'p50', numeric: true },
@@ -407,27 +390,28 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       })}
     />
 
-    <Note label="A clean null result">
+    <Note label="A prediction that did not hold">
       <p>
-        I predicted that eliminating GC pauses would also <em>tighten</em> the latency distribution. The p99/p50
-        column disproves it: <strong>{(latency['jackson-stream'].p99_micros / latency['jackson-stream'].p50_micros).toFixed(2)}×</strong>{' '}
-        for Jackson streaming versus{' '}
-        <strong>{(latency['simdjson-jni-direct'].p99_micros / latency['simdjson-jni-direct'].p50_micros).toFixed(2)}×</strong>{' '}
-        for zero-copy native. The entire distribution shifted left proportionally; relative jitter stayed
-        identical, pointing to OS scheduling, clock frequency, and cache noise rather than allocation.
+        I expected zero allocation to tighten the shape of the latency distribution as well as shifting it down,
+        since no collection can interrupt a parse mid-flight. The p99/p50 ratios say otherwise:{' '}
+        {(latency['jackson-stream'].p99_micros / latency['jackson-stream'].p50_micros).toFixed(2)}× for Jackson
+        streaming against{' '}
+        {(latency['simdjson-jni-direct'].p99_micros / latency['simdjson-jni-direct'].p50_micros).toFixed(2)}×
+        for zero-copy native. Everything sped up in proportion, leaving scheduling, frequency scaling, and cache
+        effects as the likely sources of the remaining variance.
       </p>
     </Note>
 
-    <H2 id="pipeline">Where the bottleneck moved</H2>
+    <H2 id="pipeline">Pipeline shares and scaling</H2>
     <p>
-      Speeding up parsing only matters until something else dominates. Benchmarking three nested variants of the
-      full {num(SUM.E_pipeline_share.batch_records)}-record vehicle pipeline—scan only, scan + typed record
-      mapping, and full validation—shows the bottleneck relocating cleanly:
+      To see whether parsing stopped being the bottleneck downstream, the harness benchmarks three nested stages
+      over the {num(SUM.E_pipeline_share.batch_records)}-record vehicle batch (scan only, scan plus mapping into
+      typed records, and full validation) and differences them:
     </p>
 
     <Table
       n={4}
-      caption="Stage breakdown across a 4,096-record EPA vehicle pipeline. Because Jackson tokenizes separately while simdjson On Demand fuses scanning with extraction, compare full-pipeline totals across families."
+      caption="Stage shares across a 4,096-record EPA vehicle pipeline. Jackson tokenizes before extraction while simdjson On Demand fuses scanning and field reads, so full-pipeline totals are the directly comparable column."
       columns={[
         { key: 'engine', label: 'Engine' },
         { key: 'full', label: 'Full pipeline', numeric: true },
@@ -452,19 +436,17 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     />
 
     <p>
-      Under Jackson tree, parsing eats{' '}
-      <strong>{pct(pipeline['jackson-tree'].stage_share_of_full.parse_scan, 0)}</strong> of wall time—nothing
-      else is worth touching. Under zero-copy <code>simdjson</code>, end-to-end throughput jumps from{' '}
-      {mb(pipeline['jackson-tree'].full_pipeline_mb_per_second)} to{' '}
-      <strong>{mb(pipeline['simdjson-jni-direct'].full_pipeline_mb_per_second)} MB/s</strong>, parsing drops to{' '}
-      {pct(pipeline['simdjson-jni-direct'].stage_share_of_full.parse_scan, 0)}, and{' '}
-      <strong>object mapping ({pct(pipeline['simdjson-jni-direct'].stage_share_of_full.map_to_listing, 0)})</strong>{' '}
-      becomes the new bottleneck.
+      With Jackson tree, parsing accounts for {pct(pipeline['jackson-tree'].stage_share_of_full.parse_scan, 0)}{' '}
+      of the pipeline. Moving to zero-copy <code>simdjson</code> raises full-pipeline throughput from{' '}
+      {mb(pipeline['jackson-tree'].full_pipeline_mb_per_second)} MB/s to{' '}
+      {mb(pipeline['simdjson-jni-direct'].full_pipeline_mb_per_second)} MB/s, drops parsing to{' '}
+      {pct(pipeline['simdjson-jni-direct'].stage_share_of_full.parse_scan, 0)}, and makes mapping into typed Java
+      records ({pct(pipeline['simdjson-jni-direct'].stage_share_of_full.map_to_listing, 0)}) the largest stage.
     </p>
 
     <Figure
       n={5}
-      caption={`Multi-threaded scaling on the 256-record NDJSON batch (${ENV.toolchain['cpu.logical']} logical cores). Thread-local native parsers introduce zero lock contention: zero-copy hits ${(scaling['simdjson-jni-direct']['16'].mb_per_second / 1000).toFixed(1)} GB/s at 16 threads (${scaling['simdjson-jni-direct']['16'].scaling_vs_1_thread.toFixed(1)}×) vs. ${(scaling['jackson-stream']['16'].mb_per_second / 1000).toFixed(1)} GB/s (${scaling['jackson-stream']['16'].scaling_vs_1_thread.toFixed(1)}×) for Jackson streaming.`}
+      caption={`Multi-threaded scaling on the 256-record NDJSON batch (${ENV.toolchain['cpu.logical']} logical cores). Thread-local native parsers avoid shared locks: zero-copy reaches ${(scaling['simdjson-jni-direct']['16'].mb_per_second / 1000).toFixed(1)} GB/s at 16 threads (${scaling['simdjson-jni-direct']['16'].scaling_vs_1_thread.toFixed(1)}×) against ${(scaling['jackson-stream']['16'].mb_per_second / 1000).toFixed(1)} GB/s (${scaling['jackson-stream']['16'].scaling_vs_1_thread.toFixed(1)}×) for Jackson streaming.`}
     >
       <GroupedBarChart
         title="Throughput by thread count"
@@ -485,12 +467,21 @@ const BlogSimdjson: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       />
     </Figure>
 
-    <H2 id="limits">When JNI is worth the weight</H2>
-    <ul>
-      <li><strong>One CPU family, tuned natively:</strong> these runs exercised AVX-512 on an {ENV.toolchain['cpu.brand']} with <code>-march=native</code> (which the JVM does not get). ARM64 NEON will shift both the speedup and the zero-copy premium.</li>
-      <li><strong>Flat extraction only:</strong> returning deep, pointer-chasing Java object graphs across JNI would reintroduce crossing overhead and heap allocation.</li>
-      <li><strong>Operational tax:</strong> JNI means shipping native binaries per architecture, translating C++ errors cleanly into Java exceptions instead of segfaults, and managing off-heap lifetimes strictly. When parsing is {pct(pipeline['jackson-tree'].stage_share_of_full.parse_scan, 0)} of your pipeline, that trade pays for itself immediately. When parsing is 5% of your service, stay in pure Java.</li>
-    </ul>
+    <H2 id="limits">When JNI is worth it</H2>
+    <p>
+      These runs come from one machine ({ENV.toolchain['cpu.brand']}) exercising simdjson’s{' '}
+      {ENV.simdjson.active_implementation} kernel built with <code>-march=native</code>, an advantage the JVM
+      does not share. An ARM64 host takes the NEON path and will shift both overall speedup and the zero-copy
+      premium.
+    </p>
+    <p>
+      The bridge also performs flat field extraction rather than returning nested Java object graphs across JNI,
+      where per-node crossing overhead and allocation would come back quickly. JNI also adds operational
+      overhead: shipping per-architecture native binaries, converting native parse errors into Java exceptions
+      rather than segfaults, and managing off-heap lifetimes. When parsing is{' '}
+      {pct(pipeline['jackson-tree'].stage_share_of_full.parse_scan, 0)} of your pipeline, that trade is
+      straightforward. When parsing is five percent of it, stay in Java.
+    </p>
 
     <References refs={SIMD_REFS} bibtex={SIMD_BIBTEX} />
   </Article>

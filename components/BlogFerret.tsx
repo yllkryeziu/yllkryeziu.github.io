@@ -1,5 +1,5 @@
 import React from 'react';
-import Article, { H2, H3, KeyStats, Note, Sidenote } from './post/Article';
+import Article, { H2, H3, Note, Sidenote } from './post/Article';
 import Figure from './post/Figure';
 import Table from './post/Table';
 import { M, Eq } from './post/Math';
@@ -15,14 +15,14 @@ const Cite = makeCite(FERRET_REFS);
 const meta = POST_BY_SLUG.ferret;
 
 const TOC = [
-  { id: 'workload', label: 'The search bottleneck' },
-  { id: 'trigrams', label: 'Indexing substrings' },
+  { id: 'workload', label: 'Why agents search' },
+  { id: 'trigrams', label: 'An index for substrings' },
   { id: 'regex', label: 'Compiling regexes' },
-  { id: 'topk', label: 'Exact top 20, early' },
-  { id: 'worktrees', label: 'One index per repo' },
+  { id: 'topk', label: 'Stopping early on top 20' },
+  { id: 'worktrees', label: 'Sharing one index' },
   { id: 'fresh', label: 'Seeing your own edits' },
-  { id: 'agents', label: 'Do agents notice?' },
-  { id: 'breakeven', label: 'Payback & limits' },
+  { id: 'agents', label: 'Testing with real agents' },
+  { id: 'breakeven', label: 'Payback and limits' },
 ];
 
 interface PostProps {
@@ -87,66 +87,54 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     repo={meta.repo}
     toc={TOC}
   >
-    <KeyStats
-      items={[
-        { label: '4-agent search wait', value: '0.14×', sub: '18.8 s with ripgrep → 0.9 s with Ferret' },
-        { label: '4-agent wall time', value: '0.85×', sub: '94 s → 80 s median per episode' },
-        { label: 'Chromium p99', value: '~10 ms', sub: 'vs. 427 ms in Zoekt (preliminary)' },
-        { label: 'Freshness floor', value: '12.3 ms', sub: 'edit-to-searchable on Linux via FSEvents' },
-      ]}
-    />
-
-    <H2 id="workload">The search bottleneck</H2>
+    <H2 id="workload">Why agents search</H2>
     <p>
-      Drop a coding agent into Chromium—roughly 460,000 source files—and it cannot read the repository into
-      context. It navigates the same way a new engineer does: search for a symbol from the bug report, open the
-      best leads, trace callers, and repeat roughly ten times per task. Search is not merely a speed detail. In
-      the localization benchmark below, the same model found the files to fix for <strong>14%</strong> of
-      Chromium bugs without search, and roughly <strong>50%</strong> with it.
+      Chromium contains about 460,000 source files, far more text than fits in any language model’s context
+      window. A coding agent therefore finds its way around the same way a new engineer does: search for a symbol
+      from the bug report, open the matching files, trace their callers, and repeat roughly ten times per task.
+      In the localization benchmark later in this post, the same model found the right files for 14% of Chromium
+      bugs without search and for about half of them with it.
     </p>
     <p>
-      Most agents search with <code>ripgrep</code>. It scans disk impressively fast, yet it starts from zero on
-      every call: a median of 2.2 seconds on Linux (1,000 queries) and about 10 seconds on Chromium on my
-      MacBook Air M3.
+      Most agents search with <code>ripgrep</code>. It scans disk quickly, but it keeps no state between calls,
+      so every query reads the repository from scratch: a median of 2.2 seconds on Linux (1,000 queries) and
+      roughly 10 seconds on Chromium on my MacBook Air M3.
       <Sidenote n={1}>
-        Interactive figures run on small synthetic corpora so you can step through each mechanism. Real
-        repository numbers name their source; those marked <em>preliminary</em> come from development runs on a
-        busy laptop and will be replaced by a quiet-machine benchmark.
+        The small interactive figures use synthetic snippets so each mechanism is easy to follow. Repository
+        numbers name their source; values marked <em>preliminary</em> come from development runs on a busy laptop
+        and will be replaced by a quiet-machine run.
       </Sidenote>
-      {' '}Worse, agents increasingly work in parallel, each in its own git worktree. When four agents run{' '}
-      <code>ripgrep</code> at once on the same machine, they fight over the same cores and disk cache: median
-      search wait per task jumped from <strong>10 seconds</strong> alone to <strong>30 seconds</strong> under
-      four-way concurrency.
+      {' '}When several agents run concurrently, each in its own git worktree, their <code>ripgrep</code>{' '}
+      processes compete for the same cores and disk cache. Across the shared tasks in my concurrency benchmark,
+      median search wait per episode grew from 9.7 seconds with one agent to 29.8 seconds with four.
     </p>
     <p>
-      An index reads the repository once and answers queries from memory. Zoekt—Sourcegraph’s trigram engine—is
-      fast <Cite ids={[2]} />, but it indexes <em>commits</em>: an uncommitted edit waits for a commit and
-      rebuild, and every new branch triggers a full re-index. Coding agents live in the opposite world:
-      uncommitted edits, four checkouts at once, and a strict appetite for only the first screen of results.
-      Below is how I built <strong>Ferret</strong> for that workload—following a query from raw bytes to tool
-      output—and what happened when real agents used it.
+      An index reads the repository once ahead of time and answers queries from memory. Zoekt, Sourcegraph’s
+      trigram engine, does this well <Cite ids={[2]} />, though it indexes commits: edits become searchable
+      after a commit and rebuild, and each new branch requires re-indexing. Coding agents edit uncommitted files
+      in multiple worktrees at once and usually read only the first screen of matches. I built Ferret for that
+      workload, and the rest of this post walks through its pieces before testing how Codex agents behave on it.
     </p>
 
-    <H2 id="trigrams">Indexing substrings</H2>
+    <H2 id="trigrams">An index for substrings</H2>
     <p>
-      A book’s back-of-the-book index maps each word to the pages where it appears. Search engines call the
-      same structure an <strong>inverted index</strong>: every term owns a sorted list of document IDs called a{' '}
-      <strong>posting list</strong>. Finding documents containing two terms means walking both sorted lists in
-      lockstep and keeping the overlap—work proportional to the lists, not the repository.
+      Like the index at the back of a book, an inverted index maps each term to a sorted list of document IDs
+      called a posting list. Finding files that contain two terms means walking both sorted lists together and
+      keeping IDs present in both, taking time proportional to those lists rather than the whole corpus.
     </p>
     <p>
-      Whole words break down on source code. Agents search for partial identifiers (<code>parse_req</code>),
-      punctuation (<code>{'->flags'}</code>), and regular expressions. Instead of words, a{' '}
-      <strong>trigram index</strong> keys on every three-character window. The query <code>parse_request</code>{' '}
-      splits into eleven trigrams: <code className="ferret-wrap">par ars rse se_ e_r _re req equ que ues est</code>.
-      Every matching line contains all eleven, so intersecting their posting lists yields a small set of{' '}
-      <strong>candidates</strong>. Because those trigrams could appear scattered across a chunk in the wrong
-      order, Ferret verifies each candidate with the real matcher. False candidates cost a little CPU and never
-      corrupt a result.
+      Word indexes fail on source code because agents search for partial identifiers (<code>parse_req</code>),
+      punctuation (<code>{'->flags'}</code>), and regular expressions. A trigram index keys on every
+      three-character window instead. Splitting <code>parse_request</code> produces eleven trigrams:{' '}
+      <code className="ferret-wrap">par ars rse se_ e_r _re req equ que ues est</code>. Any line containing{' '}
+      <code>parse_request</code> contains all eleven, so intersecting their posting lists gives a small set of
+      candidate chunks. Because all eleven trigrams can also appear scattered across a chunk in the wrong order,
+      Ferret still runs the real matcher on every candidate. False candidates cost a bit of CPU and never change
+      the final answer.
       <Sidenote n={2}>
-        Why three characters? Bigrams occur almost everywhere and prune almost nothing; 4-grams inflate index
-        size and fail on 3-character queries. Trigrams are the classic sweet spot Russ Cox popularized for
-        Google Code Search <Cite ids={[1]} />. GitHub’s newer search uses variable-length grams instead <Cite ids={[4]} />.
+        Bigrams match so much of a codebase that they prune almost nothing, while 4-grams bloat the index and
+        cannot help 3-character queries. Three characters is the standard compromise Russ Cox described for
+        Google Code Search <Cite ids={[1]} />; GitHub’s newer search indexes variable-length grams <Cite ids={[4]} />.
       </Sidenote>
     </p>
 
@@ -154,9 +142,10 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       n={1}
       caption={
         <>
-          Three tiny files, one trigram index. Switch queries to see why trigrams skip untouched files, how
-          scattered substrings produce a harmless false candidate (<code>read_file</code>), and how 2-character
-          queries fall back to a union of containing trigrams (<code>re</code>).
+          Three files, one trigram index. <code>parse_request</code> narrows immediately to file 0;{' '}
+          <code>read_file</code> triggers a false candidate in file 1 because its trigrams appear across two
+          other identifiers; <code>re</code> is too short for a trigram, so Ferret unions every indexed trigram
+          containing it.
         </>
       }
     >
@@ -164,93 +153,91 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     </Figure>
 
     <p>
-      Ferret posts <strong>chunks</strong> of roughly 8 KiB, split only on line breaks so a line never straddles
-      two chunks. Each posting is just a chunk ID; gaps between sorted IDs are bit-packed and intersected with
-      ARM NEON vector instructions <Cite ids={[5]} />. Zoekt also stores every trigram’s byte offset so it can
-      verify adjacency before reading text, which makes its index roughly 2.7× the raw source size. Ferret skips
-      offsets and verifies candidates directly against the text—shrinking the Linux index to{' '}
-      <strong>0.43× Zoekt’s size</strong> (preliminary).
+      Ferret indexes chunks of about 8 KiB, broken only at newlines so a line never spans two chunks. Each
+      posting stores only a chunk ID; gaps between sorted IDs are bit-packed and intersected with ARM NEON
+      instructions <Cite ids={[5]} />. Zoekt also stores every trigram’s byte position so it can check adjacency
+      before reading source text, which makes its index about 2.7× the size of the text. Ferret skips positions
+      and verifies candidates directly against stored text, bringing its Linux index down to 0.43× Zoekt’s size
+      (preliminary).
     </p>
     <p>
-      Because agents usually search case-insensitively, Ferret folds case once at index time.
+      Since agents mostly run case-insensitive searches, Ferret folds case once at index time.
       <Sidenote n={3}>
-        Folding maps <code>A–Z</code> to <code>a–z</code>, plus two obscure Unicode letters that RE2 treats as
-        ASCII case equivalents: <code>U+212A</code> Kelvin sign → <code>k</code> and <code>U+017F</code> long s →{' '}
-        <code>s</code>. Each case-insensitive lookup hits one posting list instead of Zoekt’s up to eight
-        case variants.
+        Case folding maps <code>A–Z</code> to <code>a–z</code>, along with two non-ASCII characters RE2 treats as
+        ASCII case equivalents: <code>U+212A</code> (Kelvin sign) to <code>k</code> and <code>U+017F</code> (long
+        s) to <code>s</code>. Each lookup then reads one posting list instead of Zoekt’s up to eight case
+        variants.
       </Sidenote>
     </p>
 
     <H2 id="regex">Compiling regexes</H2>
     <p>
-      Agents reach for regexes constantly—often to probe several spellings in a single turn. A regex has no
-      single string to slice into trigrams, yet its structure still dictates what every match <em>must</em>{' '}
-      contain:
+      Agents use regular expressions often, usually to search for several spellings of a symbol in one call. A
+      regex has no single string to break into trigrams, yet its syntax tree still implies a set of trigrams
+      every match must contain:
     </p>
     <ul>
-      <li><code>foo|bar</code> requires the trigrams of <code>foo</code> <em>or</em> those of <code>bar</code>.</li>
-      <li><code>get.*Value</code> requires both <code>get</code> <em>and</em> <code>value</code>, regardless of what sits between them.</li>
+      <li><code>foo|bar</code> requires the trigrams of <code>foo</code> or those of <code>bar</code>.</li>
+      <li><code>get.*Value</code> requires both <code>get</code> and <code>value</code>, whatever sits between them.</li>
       <li><code>colou?r</code> requires <code>col</code> and <code>olo</code>, plus either <code>lor</code> or <code>our</code>.</li>
       <li><code>a.b</code> or <code>{'\\w+'}</code> fixes no three-character run, so every chunk becomes a candidate.</li>
     </ul>
     <p>
-      Ferret derives a monotone AND/OR formula over trigrams by walking the exact syntax tree compiled by
-      RE2 <Cite ids={[3]} />, guaranteeing that the planner and matcher never disagree on semantics. Each node
-      tracks either its exact finite language or its possible prefixes and suffixes; concatenating two nodes
-      pairs suffixes with prefixes to capture trigrams crossing the seam. The planner also extracts a guaranteed
-      literal for a fast raw-byte prefilter—avoiding <code>k</code> and <code>s</code> because of their
-      non-ASCII case twins, which is why <code>parse_request</code> yields <code>e_reque</code>.
+      Ferret derives a monotone AND/OR formula over trigrams by walking RE2’s compiled syntax tree directly{' '}
+      <Cite ids={[3]} />, so the planner and matcher always agree on what a pattern means. Each AST node tracks
+      either its exact finite set of strings (when small) or its possible prefixes and suffixes; concatenating
+      two nodes pairs left suffixes with right prefixes to recover trigrams spanning the boundary. The planner
+      also extracts one required literal for a fast byte prefilter before running RE2, avoiding <code>k</code>{' '}
+      and <code>s</code> because of their non-ASCII case twins (so <code>parse_request</code> yields{' '}
+      <code>e_reque</code>).
       <Sidenote n={4}>
-        A planner bug that misses a match is silent data loss. Ferret runs a property test pairing generated
-        regexes and corpora against RE2 as the oracle, failing if RE2 matches too rarely to be meaningful and
-        verifying that four intentionally planted planner bugs are each caught.
+        A planner that drops a matching chunk returns wrong results silently. A property test checks generated
+        patterns and texts against RE2 as the oracle, failing if RE2 matches too rarely to be informative and
+        verifying that four planted planner bugs are each caught.
       </Sidenote>
     </p>
 
     <Figure
       n={2}
-      caption="How regex structure compiles into a necessary AND/OR formula over trigrams. A chunk can match only if its trigrams satisfy the formula."
+      caption="How regex syntax trees compile into necessary AND/OR trigram queries. Any chunk matching the regex must satisfy the formula."
     >
       <PlanFigure />
     </Figure>
 
-    <H2 id="topk">Exact top 20, early</H2>
+    <H2 id="topk">Stopping early on top 20</H2>
     <p>
-      <code>grep</code> prints matches in filesystem order. An agent acts on the first screen it sees, so
-      putting source code ahead of vendored tests matters as much as raw speed. The naive way—verify every match
-      in Chromium, score thousands of files, then sort—wastes almost all of its work when you only return 20
-      files.
+      <code>grep</code> prints hits in filesystem order. An agent acts on the first screen it sees, so ranking
+      source code ahead of tests, docs, and vendored libraries matters. Scoring every matching file in Chromium
+      and sorting afterward means reading thousands of files just to return twenty.
     </p>
     <p>
-      Ferret assigns every file a static <strong>prior</strong> (tiering source ahead of tests, docs, vendored,
-      and generated code, refined by path depth, size, and filename) and stores documents in each segment in
-      descending prior order. At query time, a file can add at most <strong>20,480</strong> in dynamic boosts:
-      8,192 for a whole-identifier match in code, 8,192 for a filename match, and up to 4,096 for match count.
+      Ferret assigns each file a static prior based on tier (source before tests, documentation, vendored, and
+      generated code), path depth, size, and filename, and stores documents inside each segment in descending
+      prior order. At query time, a file can add at most 20,480 points of boost: 8,192 if a match is a whole
+      identifier in code, 8,192 if the filename matches, and up to 4,096 for match count.
     </p>
     <p>
-      That ordering unlocks an <strong>exact early stop</strong>, like a sports table late in the season. Keep
-      a min-heap of the best <M>K</M> files verified so far. Before opening the next candidate, add its prior to
-      the maximum boost any remaining file could still earn. The moment that ceiling drops below the heap’s
-      current worst score, no later candidate can mathematically enter the top <M>K</M>. Stop immediately—the
-      result is bit-identical to an exhaustive scan.
+      Because candidates stream out highest prior first, Ferret keeps a min-heap of the best <M>K</M> files
+      verified so far (20 by default) and checks an upper bound before reading the next file. Take the highest
+      score any remaining file could possibly reach (its prior plus the maximum boost it can still earn). Once
+      that ceiling falls below the worst score already in the heap, no later file can enter the top <M>K</M>.
+      The search stops and returns the exact same ranking as an exhaustive scan.
     </p>
     <p>
-      The basic ceiling assumes every file could win every boost. Proving cheaply that most files cannot pulls
-      the stop dramatically earlier without changing a single score:
+      The basic bound assumes every unread file could win all 20,480 boost points. Tightening that ceiling stops
+      the scan much earlier without altering any scores. Packing all filenames contiguously in each segment lets
+      one cheap scan prove which files can earn the filename boost (the name-aware bound). Indexing a per-token
+      file list using the verifier’s own lexer proves which files contain the query as a whole identifier in code
+      (the code-token bound). Files whose individual ceiling falls below the heap still have their match count
+      tallied for the header totals, skipping line extraction.
     </p>
-    <ul>
-      <li><strong>Name-aware bound:</strong> pack filenames contiguously per segment so one fast scan identifies which files can earn the filename boost.</li>
-      <li><strong>Code-token bound:</strong> index a per-token file list using the verifier’s own lexer so only files containing the whole identifier can claim the identifier boost.</li>
-      <li><strong>Count-only fallback:</strong> a file whose own ceiling falls below the heap still has its match count tallied for totals, skipping full formatting.</li>
-    </ul>
 
     <Figure
       n={3}
       caption={
         <>
-          Exact top 3 of 8 candidates for <code>parse_request</code>. Switch bounds to tighten each file’s
-          hatched boost ceiling: the early-stop line climbs higher and fewer files are read, while the top 3
-          never change.
+          Finding the top 3 of 8 candidates for <code>parse_request</code>. Tightening the upper bound moves the
+          stop line higher and skips more files while keeping the top 3 identical.
         </>
       }
     >
@@ -258,20 +245,14 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     </Figure>
 
     <p>
-      Across worker threads, the heap’s worst score lives in one atomic integer. Because that threshold only
-      rises, any document a worker skips early would also have been skipped serially; tests confirm identical
-      output across 1, 2, 4, and 8 threads.
+      When multiple worker threads run a query, they read the heap’s current worst score from a single atomic
+      word and skip documents already excluded by it. Since that threshold only rises, any document skipped by a
+      worker would also be skipped serially, and tests verify identical output across 1, 2, 4, and 8 threads.
     </p>
 
     <Table
       n={1}
-      caption={
-        <>
-          Chromium query latency (4 threads, preliminary 200-query development set over per-query medians on a
-          busy MacBook Air M3; Zoekt measured in an earlier run on the same queries). Every Ferret top-20 answer
-          matches exhaustive search exactly.
-        </>
-      }
+      caption="Chromium query latency at 4 threads (preliminary 200-query development set over per-query medians on a busy MacBook Air M3; Zoekt measured in an earlier run on the same queries). Every Ferret top-20 answer matches exhaustive search."
       columns={[
         { key: 'kind', label: 'Query class' },
         { key: 'count', label: 'Count', numeric: true },
@@ -289,72 +270,73 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     />
 
     <p>
-      Medians are close; the story is the tail, where stalled agents actually feel latency. Zoekt spikes on
-      short queries (no trigrams) and complex regexes (it extracts only literal runs of 3+ characters), while
-      Ferret unions containing trigrams for 2-character queries and executes full AST plans. Plain literals
-      reveal the flip side of skipping trigram offsets: Zoekt jumps straight to matching byte offsets (13 ms
-      p99) where Ferret scans candidate chunks (16 ms)—a modest price for a 2.3× smaller index.
+      Medians are similar, while tail latency separates the two engines. Zoekt slows down on short queries
+      without trigrams and on regexes (it narrows regexes only by literal runs of three or more characters).
+      Ferret unions containing trigrams for 2-character queries and evaluates the full AST plan. On plain
+      literals Zoekt is slightly faster at p99 (13 ms vs. 16 ms) because stored trigram positions jump directly
+      to candidate offsets instead of scanning 8 KiB chunks.
       <Sidenote n={5}>
-        Tail latency also exposed Ferret’s own worst bug: an alternation like{' '}
-        <code>(?:WindowHandler|ConvertSettingsToDictionary)</code> has no single literal, so the name-aware
-        bound ran the regex across all 461,767 Chromium filenames (37 ms for just 118 candidate chunks).
-        Scanning per branch—and only across candidate files—dropped it to 2.45 ms.
+        Tail latency also exposed a bug in Ferret’s own name-aware bound. An alternation such as{' '}
+        <code>(?:WindowHandler|ConvertSettingsToDictionary)</code> has no single literal, so the bound once
+        evaluated the regex against all 461,767 Chromium filenames (37 ms for 118 candidate chunks). Scanning per
+        branch and only across candidate files brought it down to 2.45 ms.
       </Sidenote>
     </p>
 
-    <H2 id="worktrees">One index per repo</H2>
+    <H2 id="worktrees">Sharing one index</H2>
     <p>
-      Running four agents on Chromium in separate git worktrees creates four nearly identical copies of 460,000
-      files. A path-keyed index stores and builds every copy four times over.
+      Four agents working in separate git worktrees of Chromium hold four copies of almost the same 460,000
+      files. Keying an index by file path stores every file four times and rebuilds from scratch for each
+      checkout.
     </p>
     <p>
-      Git already solved content sharing: every file version is named by the hash of its bytes, its{' '}
-      <strong>blob ID</strong>. Ferret keys its index by blob ID rather than path. Blobs are immutable, so an
-      edit appends one new blob to an in-memory table and flips one pointer in that worktree’s{' '}
-      <strong>view</strong> (its path → blob map). Views are persistent data structures: publishing an edit
-      copies only the modified path along the tree (~3 µs median at 500,000 files) while in-flight searches keep
-      a consistent snapshot. Unreferenced blobs wait out a 10-minute grace period so active readers finish before
-      compaction reclaims them.
+      Git already names every file version by the hash of its bytes, its blob ID. Ferret keys its index by blob
+      ID instead of path. Because blobs are immutable, editing a file appends one new blob to an in-memory table
+      and updates one entry in that worktree’s view (its map from paths to blob IDs). Views are persistent data
+      structures: publishing an edit copies only the path touched along the tree (about 3 µs median at 500,000
+      files in a micro-benchmark), and searches already in flight keep their original snapshot. When a blob’s
+      reference count drops to zero, it waits out a 10-minute grace period so active readers finish before
+      compaction removes it.
     </p>
 
     <Figure
       n={4}
-      caption="Three worktrees sharing one content-addressed index. Identical files share a single blob; editing one file appends only the new blob to the in-memory table and updates one pointer in that agent’s view."
+      caption="Three worktrees sharing one content-addressed index. Unchanged files share a single blob; an edit appends one blob to the in-memory table and updates one pointer in that agent’s view."
     >
       <WorktreeFigure />
     </Figure>
 
     <p>
-      On Linux (~96,000 files), registering the first worktree takes <strong>30.0 s</strong> (including the
-      symbol table). Registering a second and third worktree at the same commit takes 2.2 s and 4.4 s—pure
-      directory scan, zero new index bytes. A branch with 479 changed files adds ~3 s and 10 MiB, whereas Zoekt
-      rebuilds the full index in 93–97 s per branch. On Chromium, the first worktree takes 117 s and each extra
-      worktree takes 44 s, almost all of it walking the filesystem.
+      On Linux (about 96,000 files), registering the first worktree takes 30.0 s, including the symbol table used
+      by <code>find_symbol</code>. Registering a second and third worktree at the same commit takes 2.2 s and
+      4.4 s, all of it directory scanning, adding zero index bytes. A worktree on another branch with 479 changed
+      files takes about 3 s and adds 10 MiB, compared to Zoekt’s 93–97 s full rebuild per branch. On Chromium,
+      the first worktree takes 117 s and each additional one 44 s, almost entirely walking the directory tree.
     </p>
 
     <H2 id="fresh">Seeing your own edits</H2>
     <p>
-      Imagine an agent renames <code>parse_req</code> and immediately searches for lingering callers. If the
-      index lags behind disk by even a few milliseconds, it reports the file the agent <em>just fixed</em> as
-      still broken. With no way to tell the answer is stale, the agent trusts it and edits the file again.
-      Ferret therefore guarantees <strong>read-your-writes</strong>: every search observes every write that
-      completed before the search started.
+      Suppose an agent renames <code>parse_req</code> and immediately searches for the old name to find callers
+      it missed. If the index has not processed that save yet, it reports the file the agent just edited as still
+      containing the old name. Unable to tell that the reply is stale, the agent trusts it and edits the file
+      again. Ferret therefore enforces read-your-writes: any search sees every write that finished before the
+      search began.
     </p>
     <p>
-      macOS streams filesystem edits over FSEvents <Cite ids={[6]} />, which delivers change notices shortly
-      after writes land. The tricky part is knowing whether the stream has drained every prior edit when a query
-      arrives. Following Watchman <Cite ids={[7]} />, Ferret uses a <strong>cookie barrier</strong>: before
-      searching, it touches a tiny file inside an internal directory in the worktree and waits for that cookie’s
-      notice. Because FSEvents delivers notices in order, once the cookie comes back, every earlier edit has
-      already been indexed.
+      On macOS, file changes arrive asynchronously over FSEvents <Cite ids={[6]} />. Knowing when the event
+      stream has caught up to all prior writes is the same problem Watchman solved with a cookie barrier{' '}
+      <Cite ids={[7]} />. Before running a search, Ferret touches a tiny file in an internal directory inside the
+      worktree and waits for that cookie’s event to come back. Since FSEvents delivers notices in order, once the
+      cookie arrives every earlier write has been read and indexed.
     </p>
 
     <Figure
       n={5}
       caption={
         <>
-          Left: without a barrier, the search races ahead of macOS’s <code>fseventsd</code> notification and
-          returns stale code. Right: writing a cookie file waits ~12 ms until every prior write has been indexed.
+          Left: without a barrier, the search finishes before macOS delivers the <code>fseventsd</code> notice
+          and returns stale code. Right: writing a cookie delays the search by about 12 ms until prior edits are
+          indexed.
         </>
       }
     >
@@ -362,70 +344,67 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     </Figure>
 
     <p>
-      That delivery floor sets freshness latency: on Linux, an edit becomes searchable in{' '}
-      <strong>12.3 ms</strong> median (12.6 ms p99), compared to <strong>256 ms</strong> median (319 ms p99)
-      for Zoekt’s commit, delta build, and reload. If a cookie fails to return within one second, Ferret runs
-      the search anyway and flags the response <code>stale</code> so the agent knows not to trust it.
+      The cost is the kernel delivery floor itself. On my laptop <code>fseventsd</code> delivered no notice
+      faster than 10–12 ms regardless of stream latency settings. On Linux, an edit is searchable in 12.3 ms
+      median (12.6 ms p99), against 256 ms median (319 ms p99) for Zoekt’s commit, delta build, and reload. If
+      the cookie does not return within one second, Ferret runs the search anyway and flags the response{' '}
+      <code>stale</code>.
       <Sidenote n={6}>
-        That <code>stale</code> flag caught a subtle bug in the benchmark harness: <code>git clean</code>{' '}
-        between tasks deleted Ferret’s cookie directory, forcing every search to time out for a full second and
-        miss edits. Ferret now recreates the directory on demand and keeps a <code>.gitignore</code> inside it.
+        That <code>stale</code> flag caught a real bug in my benchmark harness. Running <code>git clean</code>{' '}
+        between tasks deleted Ferret’s cookie directory, making every search wait out the full one-second timeout
+        and miss edits. Ferret now recreates the directory when missing and places a <code>.gitignore</code>{' '}
+        inside it.
       </Sidenote>
     </p>
 
-    <H2 id="agents">Do agents notice?</H2>
+    <H2 id="agents">Testing with real agents</H2>
     <p>
-      Ferret exposes three MCP tools <Cite ids={[8]} />—<code>search</code>, <code>find_symbol</code>, and{' '}
-      <code>index_status</code>—returning ranked matches with ±2 lines of context, match totals, and a byte
-      budget so no single call blows up the agent’s context window:
+      Agents call Ferret over MCP <Cite ids={[8]} /> using three tools: <code>search</code>,{' '}
+      <code>find_symbol</code>, and <code>index_status</code>. Search returns ranked files with two lines of
+      context around each match, total counts, and a byte cap so one call cannot flood the context window:
     </p>
     <SearchResult />
 
-    <H3>Does result formatting actually help?</H3>
+    <H3>Does result formatting matter?</H3>
     <p>
-      Ranking, context lines, and routing take real engineering, so I ran a pre-registered ablation before
-      trusting my intuition. One model (<code>gpt-6-luna</code>, medium reasoning) localized files to fix across
-      120 tasks—40 from small Python repos <Cite ids={[10]} />, 40 post-cutoff Linux commits, and 40 post-cutoff
-      Chromium commits rewritten as symptom reports to avoid memorization <Cite ids={[11]} />—3 samples per arm
-      (1,800 episodes total). Success meant listing every file of the real fix in the top five answers.
+      Ranking, context lines, and routing take effort to build, so I ran a pre-registered ablation to test whether
+      the model uses them. One model (<code>gpt-6-luna</code> at medium reasoning effort) localized the files to
+      edit across 120 tasks: 40 from small Python repositories <Cite ids={[10]} />, 40 post-cutoff Linux fixes,
+      and 40 post-cutoff Chromium fixes rewritten as symptom reports so the model could not recall answers from
+      training <Cite ids={[11]} />. Each task ran three times per arm (1,800 episodes total). A run counted as
+      successful if every file of the real fix appeared in the agent’s top five answers, with contrasts evaluated
+      by paired cluster bootstrap and Holm correction.
     </p>
 
     <Table
       n={2}
-      caption="Pre-registered output-format ablation across 120 tasks × 3 runs (1,800 episodes). Contrasts use paired cluster bootstrap over tasks with Holm correction."
+      caption="Pre-registered output-format experiment across 120 tasks × 3 runs (1,800 episodes)."
       columns={[
         { key: 'arm', label: 'Arm' },
-        { key: 'returns', label: 'What search returns' },
+        { key: 'returns', label: 'Search output' },
         { key: 'success', label: 'Success', numeric: true },
         { key: 'tokens', label: 'Median tokens', numeric: true },
       ]}
       rows={[
-        { arm: 'A0', returns: 'No tools: task text + top-level file list only', success: '45.0%', tokens: '1.4k' },
+        { arm: 'A0', returns: 'No tools: task text and top-level file listing only', success: '45.0%', tokens: '1.4k' },
         { arm: 'A1 raw', returns: <><code>path:line:text</code> in disk order, like grep</>, success: '66.4%', tokens: '100.0k' },
         { arm: 'A2 line', returns: 'Matching lines, files ranked', success: '67.8%', tokens: '100.5k' },
         { arm: 'A3 context', returns: 'Ranked, ±2 lines context, totals, byte budget', success: '67.8%', tokens: '109.1k' },
-        { arm: 'A4 route', returns: 'A3 + definitions first, then call sites for common symbols', success: '67.5%', tokens: '97.0k', highlight: true },
+        { arm: 'A4 route', returns: 'A3 plus definitions first, then call sites for common symbols', success: '67.5%', tokens: '97.0k', highlight: true },
       ]}
     />
 
     <p>
-      The result was humbling: <strong>ranking and context made no measurable difference</strong> to success,
-      token spend, or how quickly the agent first saw a target file (confidence intervals rule out the 16%
-      token reduction the study was powered to detect). Frontier models already parse raw <code>grep</code>{' '}
-      output remarkably well. Only <strong>routing</strong> moved the needle: putting definitions before call
-      sites cut tokens by <strong>8.4%</strong> vs. A3 (95% CI −14.2% to −2.1%, Holm-adjusted{' '}
-      <M>p = 0.028</M>) with identical accuracy.
+      Ranking and context lines made no measurable difference to accuracy, token usage, or how soon the agent
+      first saw a target file; confidence intervals rule out the 16% token reduction the run was sized to detect.
+      The model read raw grep lines fine. Routing did help: putting definitions ahead of call sites reduced
+      tokens by 8.4% relative to A3 (95% CI −14.2% to −2.1%, Holm-adjusted <M>p = 0.028</M>), with success
+      unchanged.
     </p>
 
     <Figure
       n={6}
-      caption={
-        <>
-          Pre-registered contrasts (top) and repository breakdown (bottom). Search matters most on Chromium
-          (14.2% without tools → ~50% with tools); small Python repos are already 70.8% solved from memory alone.
-          Token contrasts are estimated on the log scale.
-        </>
-      }
+      caption="Pre-registered contrasts (top) and success by repository (bottom). Search matters most on Chromium (14.2% without tools vs. ~50% with tools); small Python repos are already 70.8% solved without search. Token contrasts are estimated on the log scale."
     >
       <ExperimentFigure />
       <div style={{ marginTop: 28 }}>
@@ -445,12 +424,13 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
 
     <H3>Four agents at once</H3>
     <p>
-      Next came the real end-to-end test: headless Codex CLI <Cite ids={[9]} /> (<code>gpt-6-luna</code>,
-      medium effort) solving the Linux and Chromium tasks either with stock <code>ripgrep</code> (arm R) or a
-      shared Ferret daemon over MCP (arm F, with the shell still available). In the <strong>team</strong>{' '}
-      setting, four agents worked concurrently on 80 tasks across four worktrees; in the <strong>solo</strong>{' '}
-      setting, one agent ran at a time on 40 of those tasks. Paired batches ran back to back to share API
-      latency, with search wait and wall time pre-registered under Holm correction.
+      To test Ferret inside a real agent loop, I ran headless Codex CLI <Cite ids={[9]} /> (<code>gpt-6-luna</code>,
+      medium effort) on the Linux and Chromium tasks. In arm R, Codex ran unmodified and searched with{' '}
+      <code>ripgrep</code> via its shell. In arm F, I attached Ferret’s MCP server and added one line to the
+      prompt asking the agent to use it for search while leaving the shell enabled. In the team setting, four
+      agents ran concurrently on 80 tasks in separate worktrees sharing one Ferret daemon; in the solo setting,
+      one agent ran at a time on 40 of those tasks. Both arms ran each batch back to back to experience the same
+      API latency, with search wait and episode wall time pre-registered under Holm correction.
     </p>
 
     <Figure
@@ -458,8 +438,9 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       caption={
         <>
           Per-task F/R ratios (grey dots) and geometric-mean ratio with paired bootstrap 95% CI (blue). Search
-          wait covers MCP calls plus shell <code>rg</code>/<code>grep</code>/<code>git grep</code> commands
-          (compared as <M>1 + s</M> so zero-search episodes count). Repository rows are descriptive.
+          wait counts MCP calls plus shell commands invoking <code>rg</code>, <code>grep</code>,{' '}
+          <code>git grep</code>, <code>ag</code>, or <code>ack</code>, compared as <M>1 + s</M> so zero-search
+          episodes remain defined. Repository rows are descriptive.
         </>
       }
     >
@@ -468,7 +449,7 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
 
     <Table
       n={3}
-      caption="Medians per episode (means for search count). Success requires every file of the fix in the agent’s top five answers."
+      caption="Medians per episode (means for search count). Success requires every file of the real fix in the agent’s top five answers."
       columns={[
         { key: 'arm', label: 'Setting and arm' },
         { key: 'wait', label: 'Search wait', numeric: true },
@@ -486,90 +467,95 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     />
 
     <p>
-      Under four-way concurrency, Ferret delivered exactly what it was built for: agents waited{' '}
-      <strong>0.14×</strong> as long for search (95% CI 0.11–0.19, <M>{'p < 0.001'}</M>) and finished in{' '}
-      <strong>0.85×</strong> the wall time (0.76–0.95, <M>p = 0.007</M>). Alone, search wait fell to 0.30×
-      (0.21–0.43), yet wall time barely budged (0.96×, 0.83–1.11)—10 seconds of <code>ripgrep</code> is simply
-      too small a slice of a 76-second episode. Across the 40 shared tasks, moving from one agent to four inflated{' '}
-      <code>ripgrep</code>’s search wait by <strong>3.9×</strong> (9.7 s → 29.8 s; CI 2.6–6.0), while Ferret
-      held flat at <strong>0.99×</strong> (0.86–1.14).
+      With four agents running together, F agents waited 0.14× as long for search (95% CI 0.11–0.19,{' '}
+      <M>{'p < 0.001'}</M>) and finished in 0.85× the wall time (0.76–0.95, <M>p = 0.007</M>). Alone, search wait
+      dropped to 0.30× (0.21–0.43), while wall time stayed flat (0.96×, 0.83–1.11) because 10 seconds of{' '}
+      <code>ripgrep</code> is a small fraction of a 76-second run. On the 40 tasks run under both settings,
+      moving from one agent to four multiplied <code>ripgrep</code>’s search time by 3.9× (9.7 s to 29.8 s; CI
+      2.6–6.0), whereas Ferret stayed at 0.99× (0.86–1.14).
     </p>
 
-    <Note label="The surprise: faster search cost more tokens">
+    <Note label="Faster search, more tokens">
       <p>
-        Ferret did not improve accuracy (−4 pp in team, CI −12 to +5; −12 pp solo, CI −25 to 0; neither
-        statistically significant) and it spent <strong>more tokens</strong>: 1.35× in team (1.18–1.55) and
-        1.56× solo (1.29–1.90). Why? Because agents with Ferret made roughly <strong>8 extra searches per
-        episode</strong>, and every extra tool call forces another model turn that re-reads the entire
-        conversation.
+        Accuracy did not improve (team −4 pp, CI −12 to +5; solo −12 pp, CI −25 to 0; neither statistically
+        significant), and F agents spent more tokens: 1.35× R’s in the team run (1.18–1.55) and 1.56× solo
+        (1.29–1.90). Table 3 shows why: F agents issued about 8 more searches per episode, and every tool call
+        adds another model turn that re-reads the entire conversation history.
       </p>
     </Note>
 
-    <H3>Tool ergonomics: why agents over-searched</H3>
+    <H3>Why agents made more calls</H3>
     <p>
-      The execution logs made the cause unmistakable—and taught me that a tool’s schema and error messages are
-      part of the search engine. Even after an earlier pilot fix that had cut empty calls and tokens on 8 tasks,
+      Reading the tool logs showed how much the schema and error messages shape model behavior. Even after an
+      earlier pilot adjustment on 8 tasks,
       <Sidenote n={7}>
-        In the first 8-task pilot, Ferret agents searched one name at a time (23.5 calls/task, 49/188 empty,
-        +27% tokens). Showing alternation syntax in the tool description, auto-retrying empty regex-like
-        literals, and hinting where out-of-scope matches lived cut searches to 13.6, empties to 13, and tokens
-        by 22% on those 8 tasks—yet wasn’t enough on the 80-task test set.
+        In the first 8-task pilot, Ferret agents searched one symbol at a time (23.5 searches/task, 49/188 empty,
+        +27% tokens). Adding an alternation example to the description, auto-retrying empty regex-like literals,
+        and hinting where out-of-scope matches lived lowered searches to 13.6, empties to 13, and tokens by 22%
+        on those 8 tasks, though it did not carry over fully to the 80-task test set.
       </Sidenote>
-      {' '}Codex still used <code>ripgrep</code> and Ferret very differently in the main run:
+      {' '}Codex still called <code>ripgrep</code> and Ferret differently during the main run. Two-thirds of R’s{' '}
+      <code>rg</code> commands combined multiple names with <code>|</code>, compared with 38% of F’s calls. F
+      agents restricted 85% of their calls with a <code>path_glob</code>, and 44% of those targeted a single
+      file (6.9 single-file searches per episode vs. 4.0 with <code>ripgrep</code>). As a result, 18% of Ferret
+      searches returned empty versus 2% for <code>ripgrep</code>. All 235 empty path-filtered calls had matches
+      elsewhere in the repository, and Ferret printed a hint pointing there, yet the agent widened or dropped the
+      filter on its next turn only 23% of the time:
     </p>
-    <ul>
-      <li><strong>Single-name habits:</strong> two-thirds of <code>ripgrep</code> calls bundled multiple symbols with <code>|</code>, versus 38% of Ferret calls.</li>
-      <li><strong>Over-narrow filters:</strong> 85% of Ferret calls set a <code>path_glob</code>—44% of those to a <em>single file</em> (6.9 single-file searches per episode vs. 4.0 with <code>ripgrep</code>).</li>
-      <li><strong>Ignored hints:</strong> 18% of Ferret calls returned empty (vs. 2% for <code>ripgrep</code>). Every single one of those 235 empty path-filtered calls had matches elsewhere in the repo, and Ferret told the agent so—yet the agent widened or dropped the filter only 23% of the time:</li>
-    </ul>
     <HintResult />
     <p>
-      Rather than relying on the model to take a hint on the next turn, I changed the tool after the main run to
-      accept a list of <code>patterns</code> in one pass, explicitly tell the model to read already-found files
-      instead of searching inside them, and <strong>auto-widen</strong> empty path-filtered queries up parent
-      directories until matches appear:
+      After the main run I changed the tool to accept a list of <code>patterns</code> in a single call, told the
+      model in the description to read files it had already found rather than searching inside them, and made
+      empty path-filtered queries widen automatically up parent directories until matches appear:
     </p>
     <WidenResult />
     <p>
-      On the 8 pilot tasks, searches per task dropped from 13.6 to <strong>7.1</strong> (below{' '}
-      <code>ripgrep</code>’s 8.1), single-file searches fell from 42 to 4, and empty results fell from 13 to{' '}
-      <strong>0</strong>. Whether fewer turns also beats <code>ripgrep</code> on tokens requires a full-sized
-      re-run—on just 8 tasks, even unchanged <code>ripgrep</code> swung by 0.71× between pilots.
+      On the 8 pilot tasks, Ferret’s searches per task fell from 13.6 to 7.1 (below <code>ripgrep</code>’s 8.1),
+      single-file searches dropped from 42 to 4, and empty replies went from 13 to 0, with the agents reading
+      files twice as often instead. Tokens remained 1.38× R’s on those 8 tasks, though 8 tasks are too noisy to
+      settle token spend (unchanged R shifted by 0.71× between the two pilots); confirming whether fewer turns
+      lowers tokens needs another full-sized run.
       <Sidenote n={8}>
-        Across the main run, 40 of Ferret’s 2,213 responses (1.8%) came back marked <code>stale</code>, mostly
-        on a solo agent’s very first search. Accuracy was virtually identical on tasks with and without a stale
-        reply.
+        Across all 2,213 Ferret replies in the main run, 40 (1.8%) came back marked <code>stale</code> after the
+        one-second freshness timeout, mostly on a solo agent’s first search. Accuracy was nearly identical on
+        tasks with and without a stale reply.
       </Sidenote>
     </p>
 
-    <H2 id="breakeven">Payback & limits</H2>
+    <H2 id="breakeven">Payback and limits</H2>
     <p>
-      An index has to earn back its build time <M>B</M> before it saves a millisecond. With <M>W</M> worktrees
-      sharing one index and per-search times <M>{'t_{\\text{rg}}'}</M> and <M>{'t_{\\text{idx}}'}</M>, the
-      index breaks even after <M>{'Q^{*}'}</M> searches:
+      An index has to earn back its build time <M>B</M> before it saves anything. With <M>W</M> worktrees sharing
+      one index and per-search times <M>{'t_{\\text{rg}}'}</M> and <M>{'t_{\\text{idx}}'}</M>, break-even comes
+      after <M>{'Q^{*}'}</M> searches:
     </p>
     <Eq>{String.raw`Q^{*} = \frac{B}{W\,(t_{\text{rg}} - t_{\text{idx}})}`}</Eq>
     <p>
-      Sharing is the multiplier: four agents on one index amortize the build four times faster. Because agents
-      frequently pass path globs that speed up <code>ripgrep</code>, replaying their logged queries will give
-      tighter numbers than the full-tree medians preloaded below.
+      Sharing across worktrees divides the build cost by <M>W</M>. Because real agents often pass path globs that
+      make <code>ripgrep</code> faster than a full-tree scan, replaying their logged queries will give tighter
+      estimates than the full-tree medians plotted below.
     </p>
 
     <Figure
       n={8}
-      caption="Full-tree break-even searches across 1–8 worktrees (MacBook Air M3). Linux uses final benchmarks (30.0 s build; 2.2 s vs. 16 ms over 1,000 queries); Chromium uses its final 117 s build with preliminary ~10 s / ~10 ms latencies. With 4 worktrees, both pay back well inside a single ~10-search task."
+      caption="Full-tree break-even searches across 1–8 worktrees on a MacBook Air M3. Linux uses final benchmarks (30.0 s build; 2.2 s vs. 16 ms over 1,000 queries); Chromium uses its final 117 s build with preliminary ~10 s / ~10 ms latencies."
     >
       <BreakEvenFigure />
     </Figure>
 
-    <H3>What this study does not settle</H3>
-    <ul>
-      <li><strong>Single model and harness:</strong> every run used <code>gpt-6-luna</code> (and Codex CLI for the team benchmark); other models and prompts may use search tools differently.</li>
-      <li><strong>Localization only:</strong> tasks stopped at identifying files to edit, not writing and verifying patches; each task ran once per arm in the team benchmark.</li>
-      <li><strong>No live Zoekt MCP arm:</strong> Zoekt lacked an MCP server in this setup, so it is compared on query latency rather than end-to-end agent wall time.</li>
-      <li><strong>Network reachability:</strong> agents had internet access, and in 11 of 240 episodes (9 in ripgrep) an agent fetched upstream source or commits. Dropping those tasks shifts search and wall ratios by at most 0.01×, and team wall time still passes Holm correction.</li>
-      <li><strong>Platform and preliminary status:</strong> Ferret currently targets macOS/ARM64 (FSEvents + NEON), and the Chromium latency table and index-size ratio await the quiet-machine 1,000-query run.</li>
-    </ul>
+    <H3>Limits</H3>
+    <p>
+      Every experiment used one model (<code>gpt-6-luna</code>) and, for the concurrency benchmark, one harness
+      (Codex CLI) on localization tasks with a single episode per task and arm. Other models and harnesses may
+      interact differently with MCP search tools. Zoekt had no MCP server in this setup, so it is compared on
+      query latency rather than end-to-end episode time.
+    </p>
+    <p>
+      Agents also had network access during the concurrency run. In 11 of 240 episodes (9 of them with{' '}
+      <code>ripgrep</code>), an agent fetched upstream source or commit history. Excluding those tasks moves the
+      search and wall-time ratios by at most 0.01×, and team wall time still passes Holm correction. Finally,
+      Ferret currently runs only on macOS/ARM64 (FSEvents and NEON), and the Chromium latency table and index
+      size ratio remain preliminary until the quiet-machine 1,000-query run finishes.
+    </p>
 
     <References refs={FERRET_REFS} bibtex={FERRET_BIBTEX} />
   </Article>
