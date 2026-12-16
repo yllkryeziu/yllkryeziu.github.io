@@ -1,538 +1,292 @@
-import React, { useEffect, useRef } from 'react';
-import Article, { H2 } from './post/Article';
+import React from 'react';
+import Article, { H2, H3, KeyStats, Note, PullQuote, Sidenote } from './post/Article';
+import Figure from './post/Figure';
+import Table from './post/Table';
+import Code from './post/Code';
+import { Eq, M } from './post/Math';
+import References, { makeCite } from './post/References';
+import {
+  SelfRefinementExplorer,
+  RewriteBenchmarkChart,
+  DistillLoopDiagram,
+  DistillationTradeoffFigure,
+} from './post/ThesisFigures';
+import { THESIS_REFS, THESIS_BIBTEX } from './post/refsThesis';
 import { POST_BY_SLUG } from './post/posts';
-import { LineChart } from './post/Charts';
 
-function useScrollAnimate(cb: (el: Element) => void, threshold = 0.2) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const io = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting) { cb(el); io.disconnect(); } },
-      { threshold }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, [cb, threshold]);
-  return ref;
-}
+const Cite = makeCite(THESIS_REFS);
+const meta = POST_BY_SLUG.thesis;
 
-// ---- shared style tokens (matches BlogSIMD) ----
-const ACCENT = 'var(--color-accent)';
-const BORDER = 'var(--color-border)';
-const BORDER_LIGHT = 'var(--color-border-light)';
-const TEXT = 'var(--color-text)';
-const MUTED = 'var(--color-text-muted)';
-const SUBTLE = 'var(--color-text-subtle)';
-const BG = 'var(--color-bg)';
-const MONO = 'var(--font-mono)';
-
-// ---- syntax helpers (light-themed) ----
-const cm = (s: string) => <span style={{ color: '#9a9aa1', fontStyle: 'italic' }}>{s}</span>;
-const kw = (s: string) => <span style={{ color: '#1640c4' }}>{s}</span>;
-const ty = (s: string) => <span style={{ color: '#b5430a' }}>{s}</span>;
-const st = (s: string) => <span style={{ color: '#0a7d52' }}>{s}</span>;
-const nm = (s: string) => <span style={{ color: '#8a4bd6' }}>{s}</span>;
-const fn = (s: string) => <span style={{ fontWeight: 600 }}>{s}</span>;
-
-// ---- References ----
-const REFS: { n: number; text: React.ReactNode; url: string }[] = [
-  { n: 1, text: <>Wei et al. <em>Chain-of-Thought Prompting Elicits Reasoning in Large Language Models</em>. 2022.</>, url: 'https://arxiv.org/abs/2201.11903' },
-  { n: 2, text: <>DeepSeek-AI. <em>DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning</em>. 2025.</>, url: 'https://arxiv.org/abs/2501.12948' },
-  { n: 3, text: <>OpenAI. <em>Learning to Reason with LLMs</em>. 2024.</>, url: 'https://openai.com/index/learning-to-reason-with-llms/' },
-  { n: 4, text: <>Chen et al. <em>Do NOT Think That Much for 2+3=? On the Overthinking of o1-Like LLMs</em>. 2024.</>, url: 'https://arxiv.org/abs/2412.21187' },
-  { n: 5, text: <>Lee, Che, and Peng. <em>How Well do LLMs Compress Their Own Chain-of-Thought? A Token Complexity Approach</em>. 2025.</>, url: 'https://arxiv.org/abs/2503.01141' },
-  { n: 6, text: <>Madaan et al. <em>Self-Refine: Iterative Refinement with Self-Feedback</em>. 2023.</>, url: 'https://arxiv.org/abs/2303.17651' },
-  { n: 7, text: <>Yang et al. <em>Qwen3 Technical Report</em>. 2025.</>, url: 'https://arxiv.org/abs/2505.09388' },
-  { n: 8, text: <>Open Thoughts Team. <em>OpenThoughts-114k</em>. Hugging Face dataset. 2025.</>, url: 'https://huggingface.co/datasets/open-thoughts/OpenThoughts-114k' },
-  { n: 9, text: <>Agarwal et al. <em>On-Policy Distillation of Language Models: Learning from Self-Generated Mistakes</em>. 2023.</>, url: 'https://arxiv.org/abs/2306.13649' },
-  { n: 10, text: <>Lu and Thinking Machines Lab. <em>On-Policy Distillation</em>. 2025.</>, url: 'https://thinkingmachines.ai/blog/on-policy-distillation' },
-  { n: 11, text: <>Hinton, Vinyals, and Dean. <em>Distilling the Knowledge in a Neural Network</em>. 2015.</>, url: 'https://arxiv.org/abs/1503.02531' },
+const TOC = [
+  { id: 'problem', label: 'The overthinking tax' },
+  { id: 'rewrite', label: 'Self-refinement as compression' },
+  { id: 'distill', label: 'Implicit on-policy distillation' },
+  { id: 'results', label: 'What transfers into the weights' },
+  { id: 'limits', label: 'Where conciseness still hurts' },
 ];
 
-function Cite({ ids }: { ids: number[] }) {
-  return (
-    <sup style={{ fontFamily: MONO, fontSize: '10px', letterSpacing: '0.02em', whiteSpace: 'nowrap' }}>
-      {ids.map((id, i) => {
-        const ref = REFS.find(r => r.n === id);
-        return (
-          <React.Fragment key={id}>
-            {i > 0 && <span style={{ color: MUTED }}>,</span>}
-            <a href={ref?.url} target="_blank" rel="noopener noreferrer"
-              style={{ color: ACCENT, textDecoration: 'none', padding: '0 1px' }}>{id}</a>
-          </React.Fragment>
-        );
-      })}
-    </sup>
-  );
+interface PostProps {
+  onBack: () => void;
+  isDark?: boolean;
+  toggleTheme?: () => void;
 }
 
-// ---- Light code block ----
-function CodeBlock({ lang, file, children }: { lang: string; file: string; children: React.ReactNode }) {
-  return (
-    <div style={{ margin: '1.4rem 0' }}>
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 10,
-        fontFamily: MONO, fontSize: '11.5px', letterSpacing: '0.04em',
-        color: MUTED, background: '#efeee9',
-        border: `1px solid ${BORDER}`, borderBottom: 'none',
-        borderRadius: '8px 8px 0 0', padding: '8px 14px',
-      }}>
-        <span style={{ fontWeight: 600, color: TEXT, textTransform: 'uppercase', letterSpacing: '0.1em', fontSize: '10.5px' }}>{lang}</span>
-        <span style={{ color: '#a3a3ab' }}>{file}</span>
-        <div style={{ display: 'flex', gap: 5, marginLeft: 'auto' }}>
-          {[0, 1, 2].map(i => <div key={i} style={{ width: 9, height: 9, borderRadius: '50%', background: '#d3d2cb' }} />)}
-        </div>
-      </div>
-      <pre style={{
-        margin: 0, background: '#f7f7f3',
-        border: `1px solid ${BORDER}`, borderRadius: '0 0 8px 8px',
-        padding: '1rem 1.1rem', overflowX: 'auto',
-        fontFamily: MONO, fontSize: '13px', lineHeight: 1.62,
-        color: TEXT, tabSize: 2,
-      }}>{children}</pre>
-    </div>
-  );
-}
+const REWRITE_PROMPT = `### TASK
+You will receive a problem statement and a reasoning trace.
+Ask yourself: was this problem easy, moderate, or hard for a
+careful human thinker? Decide whether the original reasoning
+is underthinking or overthinking.
 
-// ---- Pull quote ----
-function Pull({ children }: { children: React.ReactNode }) {
-  return (
-    <blockquote style={{
-      fontSize: '19px', lineHeight: 1.45, color: TEXT, fontWeight: 500,
-      borderLeft: `2px solid ${ACCENT}`,
-      paddingLeft: '1.4rem', margin: '2rem 0',
-    }}>{children}</blockquote>
-  );
-}
+- easy + overthinking  → trim excess, keep the voice
+- hard + underthinking → deepen it, add missing exploration
 
-// ---- Shared article figure layout ----
-function FigCard({ title, unit, caption, children }: { title?: string; unit?: string; caption: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <figure className="post-figure">
-      <div className="post-figure-body">
-        {title && <div className="thesis-figure-heading">
-          <span className="chart-title">{title}</span>
-          <span className="chart-sub">{unit}</span>
-        </div>}
-        {children}
-      </div>
-      <figcaption className="post-caption">{caption}</figcaption>
-    </figure>
-  );
-}
+### THE ORIGINAL STYLE AND TONE MUST SURVIVE
+Keep productive tangents and self-corrections. They are features.
+DELETE only genuine redundancy that contributes nothing.
+DO NOT summarize or compress unless the problem is clearly
+overthought for its difficulty.`;
 
-// ---- Equation block ----
-function Eq({ children }: { children: React.ReactNode }) {
-  return (
-    <div style={{
-      background: BORDER_LIGHT,
-      border: `1px solid ${BORDER}`,
-      borderLeft: `3px solid ${ACCENT}`,
-      borderRadius: '0 10px 10px 0',
-      padding: '1rem 1.2rem',
-      margin: '1.3rem 0',
-      fontFamily: MONO,
-      fontSize: '13px',
-      lineHeight: 1.9,
-      color: TEXT,
-      overflowX: 'auto',
-    }}>{children}</div>
-  );
-}
+const TRAIN_LOOP = `# A. Offline, once: freeze one baseline trace per problem
+t_static[x] = extract_think_trace(student0.sample(x))
 
-// ---- Tick list ----
-function TickList({ items }: { items: React.ReactNode[] }) {
-  return (
-    <ul style={{ listStyle: 'none', padding: 0, margin: '1.2rem 0' }}>
-      {items.map((item, i) => (
-        <li key={i} style={{ position: 'relative', paddingLeft: 26, marginBottom: '0.8rem', fontSize: '15px', color: SUBTLE, lineHeight: 1.6 }}>
-          <span style={{
-            position: 'absolute', left: 0, top: 8,
-            width: 8, height: 8,
-            border: `1.5px solid ${ACCENT}`,
-            transform: 'rotate(45deg)',
-            display: 'inline-block',
-          }} />
-          {item}
-        </li>
-      ))}
-    </ul>
-  );
-}
+for x in batch:
+    # B. Live on-policy rollout from the current student
+    y = student.sample(student_prompt(x))
 
-// ---- Adaptive rewrite behavior figure ----
-function AdaptiveFigure() {
-  const ref = useScrollAnimate((el) => {
-    el.querySelectorAll<HTMLElement>('[data-w]').forEach(b => { b.style.width = b.dataset.w + '%'; });
-  });
-  const Row = ({ label, w, accent, dashed }: { label: string; w: number; accent?: boolean; dashed?: boolean }) => (
-    <div style={{ display: 'grid', gridTemplateColumns: '92px 1fr', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-      <span style={{ fontFamily: MONO, fontSize: '10.5px', color: MUTED, textAlign: 'right', letterSpacing: '0.02em' }}>{label}</span>
-      <div style={{ position: 'relative', height: 18 }}>
-        <div data-w={w} style={{
-          height: '100%', width: 0,
-          background: accent ? ACCENT : dashed ? 'transparent' : BORDER,
-          border: dashed ? `1.5px dashed ${ACCENT}` : 'none',
-          transition: 'width 900ms cubic-bezier(.2,.7,.2,1)',
-        }} />
-      </div>
-    </div>
-  );
-  return (
-    <div ref={ref} className="adaptive-panels">
-      <div>
-        <div style={{ fontFamily: 'var(--font-sans)', fontSize: '13px', fontWeight: 600, color: TEXT, marginBottom: 4 }}>Easy problem</div>
-        <div style={{ fontFamily: MONO, fontSize: '11px', color: ACCENT, marginBottom: 14 }}>overthinking → trim</div>
-        <Row label="original" w={100} />
-        <Row label="rewritten" w={22} accent />
-      </div>
-      <div>
-        <div style={{ fontFamily: 'var(--font-sans)', fontSize: '13px', fontWeight: 600, color: TEXT, marginBottom: 4 }}>Hard problem</div>
-        <div style={{ fontFamily: MONO, fontSize: '11px', color: ACCENT, marginBottom: 14 }}>underthinking → expand</div>
-        <Row label="original" w={42} />
-        <Row label="rewritten" w={78} accent />
-      </div>
-    </div>
-  );
-}
+    # C. Implicit rewrite: frozen teacher scores y in one pass
+    prefix = rewrite_prompt(x, t_static[x])
+    logp_t = teacher.score(prefix, y, top_k=512)
 
-// ---- On-policy self-distillation loop diagram ----
-function LoopDiagram() {
-  return (
-    <svg viewBox="0 0 660 320" style={{ width: '100%', height: 'auto', display: 'block' }}>
-      <defs>
-        <marker id="th-arr-acc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0 0L10 5L0 10z" fill="#C9684A" />
-        </marker>
-        <marker id="th-arr-mut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M0 0L10 5L0 10z" fill="#a3a3ab" />
-        </marker>
-      </defs>
+    # D. Pull student toward teacher via token-level reverse KL
+    loss = reverse_kl(student.logprobs(x, y), logp_t)
+    loss.backward()
+    opt.step()`;
 
-      {/* offline static trace box */}
-      <rect x="220" y="14" width="220" height="58" rx="3" fill="rgba(201,104,74,0.06)" stroke={ACCENT} strokeWidth="1.4" strokeDasharray="5 4" />
-      <text x="330" y="38" fill={ACCENT} fontSize="12" fontWeight="600" textAnchor="middle" fontFamily="var(--font-sans)">Static trace t_static(x)</text>
-      <text x="330" y="58" fill={MUTED} fontSize="10.5" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">precomputed once · offline · frozen</text>
-      {/* feeds the teacher */}
-      <line x1="440" y1="58" x2="500" y2="118" stroke={ACCENT} strokeWidth="1.4" strokeDasharray="4 4" markerEnd="url(#th-arr-acc)" />
-
-      {/* student box */}
-      <rect x="34" y="120" width="220" height="92" rx="3" fill={BG} stroke={BORDER} strokeWidth="1.5" />
-      <text x="144" y="150" fill={TEXT} fontSize="15" fontWeight="700" textAnchor="middle" fontFamily="var(--font-sans)">Student π_θ</text>
-      <text x="144" y="172" fill={MUTED} fontSize="11" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">samples live rollout</text>
-      <text x="144" y="190" fill={MUTED} fontSize="11" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">y ~ π_θ(· | problem)</text>
-      <text x="144" y="206" fill={ACCENT} fontSize="10" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">updated every step</text>
-
-      {/* teacher box */}
-      <rect x="406" y="120" width="220" height="92" rx="3" fill={BG} stroke={BORDER} strokeWidth="1.5" />
-      <text x="516" y="148" fill={TEXT} fontSize="15" fontWeight="700" textAnchor="middle" fontFamily="var(--font-sans)">Teacher π_teach</text>
-      <text x="516" y="168" fill={MUTED} fontSize="10.5" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">same weights, new prompt:</text>
-      <text x="516" y="184" fill={MUTED} fontSize="10.5" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">problem + static trace</text>
-      <text x="516" y="200" fill={ACCENT} fontSize="10.5" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">+ rewrite instruction · frozen</text>
-
-      {/* top arrow: student -> teacher (score) */}
-      <path d="M254 142 C 320 110, 360 110, 406 142" fill="none" stroke={MUTED} strokeWidth="1.6" markerEnd="url(#th-arr-mut)" />
-      <text x="330" y="108" fill={MUTED} fontSize="10.5" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">score y, token by token</text>
-
-      {/* bottom arrow: teacher -> student (reverse KL) */}
-      <path d="M406 190 C 360 224, 320 224, 254 190" fill="none" stroke={ACCENT} strokeWidth="2" markerEnd="url(#th-arr-acc)" />
-      <text x="330" y="238" fill={ACCENT} fontSize="11" fontWeight="600" textAnchor="middle" fontFamily="SF Mono, Menlo, monospace">reverse-KL: pull π_θ toward π_teach</text>
-
-      {/* dense supervision note */}
-      <text x="330" y="288" fill={SUBTLE} fontSize="11.5" textAnchor="middle" fontFamily="var(--font-sans)">
-        Dense, token-level signal on the prefixes the student actually visits.
-      </text>
-      <text x="330" y="306" fill={SUBTLE} fontSize="11.5" textAnchor="middle" fontFamily="var(--font-sans)">
-        no ground-truth answers, no separate reward model.
-      </text>
-    </svg>
-  );
-}
-
-// ---- Benchmark chart: original vs rewritten tokens per model ----
-function BenchmarkChart() {
-  const rows = [
-    { model: 'Qwen3-1.7B', orig: 7638, rew: 1405, dAcc: '+4.0', red: '−81.6%' },
-    { model: 'Qwen3-4B', orig: 7355, rew: 1250, dAcc: '+5.3', red: '−83.0%' },
-    { model: 'Qwen3-8B', orig: 7579, rew: 1421, dAcc: '+6.0', red: '−81.3%' },
-    { model: 'Qwen3-14B', orig: 6233, rew: 1340, dAcc: '+1.0', red: '−78.5%' },
-  ];
-  const max = 7638;
-  return (
-    <div className="benchmark-chart">
-      {rows.map(r => (
-        <div className="benchmark-row" key={r.model}>
-          <div className="benchmark-heading">
-            <strong>{r.model}</strong>
-            <span>{r.red} tokens · {r.dAcc} accuracy points</span>
-          </div>
-          {[{label: 'original', value: r.orig}, {label: 'rewritten', value: r.rew}].map(bar => (
-            <div className="benchmark-comparison" key={bar.label}>
-              <span>{bar.label}</span>
-              <div><div className={`benchmark-bar ${bar.label}`} style={{width: `${bar.value / max * 100}%`}} /></div>
-              <span className="benchmark-value">{bar.value.toLocaleString()}</span>
-            </div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ---- Scaling chart: accuracy gap narrows with model size ----
-function ScalingChart() {
-  const sizes = [1.7, 4, 8, 14];
-  return (
-    <LineChart
-      title="Accuracy delta after distillation, by model size"
-      sub="Percentage points · closer to 0 is better"
-      xLabel="model size (B parameters)"
-      yLabel="accuracy delta (pp)"
-      unit="percentage points"
-      xTicks={sizes.map(v => ({v, label: `${v}B`}))}
-      yTicks={[-15, -10, -5, 0]}
-      series={[
-        {label: 'MATH500 (easier)', points: [-5.6, -2.7, -1.9, -0.9].map((y, i) => ({x: sizes[i], y})), endLabel: '−0.9'},
-        {label: 'AIME2025 (harder)', points: [-13.5, -12.0, -10.5, -8.3].map((y, i) => ({x: sizes[i], y})), endLabel: '−8.3'},
+const BlogThesis: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
+  <Article
+    onBack={onBack}
+    isDark={isDark}
+    toggleTheme={toggleTheme}
+    title={meta.title}
+    dek={meta.dek}
+    date={meta.date}
+    readingTime={meta.readingTime}
+    repo={meta.repo}
+    extraLinks={meta.extraLinks}
+    toc={TOC}
+  >
+    <KeyStats
+      items={[
+        { label: 'Self-rewrite cut', value: '78–83%', sub: '~6–8k → ~1.3k tokens on OpenThoughts math' },
+        { label: 'Rewrite accuracy', value: '+1 to +6 pp', sub: 'improved across all four Qwen3 sizes' },
+        { label: 'Distilled length', value: '−28–46%', sub: 'single-pass generation, zero rewrite overhead' },
+        { label: '14B MATH500 gap', value: '−0.9 pp', sub: 'for 34.5% fewer tokens (vs. −5.6 pp at 1.7B)' },
       ]}
     />
-  );
-}
 
-// ---- inline code style ----
-const ic: React.CSSProperties = {
-  fontFamily: MONO, fontSize: '0.84em',
-  background: BORDER_LIGHT, padding: '0.06em 0.32em',
-  borderRadius: 4, border: `1px solid ${BORDER}`, color: TEXT,
-};
+    <H2 id="problem">The overthinking tax</H2>
+    <p>
+      Modern reasoning models buy accuracy with test-time compute: train them with reinforcement learning to
+      think before answering, and performance climbs with the length of their chain of thought <Cite ids={[1, 2, 3]} />.
+      The side effect is <em>overthinking</em> <Cite ids={[4]} />. Ask a reasoning model a routine algebra
+      question and it often solves the problem in the first paragraph, then spends three thousand more tokens
+      second-guessing itself, re-deriving the same identity by a second method, and verifying arithmetic it
+      already got right.
+      <Sidenote n={1}>
+        This post distills my bachelor’s thesis at the Technical University of Munich, supervised by Prof. Dr.
+        Stefan Bauer.
+      </Sidenote>
+    </p>
+    <p>
+      Every wasted token adds latency and inference cost without buying accuracy. What we want is not a fixed
+      shorter cap, which starves hard problems, but <em>adaptive</em> compute: terse on easy questions, thorough
+      on hard ones—without knowing a problem’s difficulty in advance.
+    </p>
+    <PullQuote>
+      The target is reasoning whose length matches the difficulty of the problem in front of it—which sometimes
+      means trimming ruthlessly, and sometimes means thinking longer.
+    </PullQuote>
+    <p>
+      Most work attacking this relies on an external signal: difficulty classifiers, ground-truth verifiers,
+      separate reward models, or preference pairs from a larger teacher <Cite ids={[5]} />. I asked a narrower
+      question: <strong>how far can a completely self-contained setup go</strong>—one frozen model, the problem,
+      and the model’s own reasoning trace?
+    </p>
 
-// ---- Main component ----
-const BlogThesis: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const meta = POST_BY_SLUG.thesis;
-  return (
-    <Article onBack={onBack} title={meta.title} date={meta.date}
-      repo={{ label: 'rewritebench', url: 'https://github.com/yllkryeziu/rewritebench' }}
-      toc={[
-        { id: 'compute', label: 'Compute spent where it is not needed' },
-        { id: 'rewrite', label: 'Let the model rewrite itself' },
-        { id: 'distill', label: 'Distilling the behavior back in' },
-        { id: 'weights', label: 'Folding conciseness into the weights' },
-        { id: 'conclusion', label: 'What it adds up to' },
-        { id: 'references', label: 'References' },
-      ]}>
-      <p style={{ fontSize: '14px', color: MUTED }}>
-        This post distills my bachelor's thesis at TUM, supervised by Prof. Dr. Stefan Bauer.
-        {' '}Training code: <a href="https://github.com/yllkryeziu/nvidia-rl" target="_blank" rel="noopener noreferrer">nvidia-rl</a>.
-      </p>
+    <H2 id="rewrite">Self-refinement as compression</H2>
+    <p>
+      The first half of the thesis tests whether a model can act as its own editor <Cite ids={[6]} />. Given a
+      problem and its own raw trace, we ask the <em>same weights</em> to judge whether the trace overthought an
+      easy problem or underthought a hard one, and rewrite it accordingly. Crucially, the rewrite must stay{' '}
+      <strong>in distribution</strong>: it has to read like a natural solution inside{' '}
+      <code>&lt;think&gt;…&lt;/think&gt;</code> tags—never meta-commentary (“Here is a cleaner version”)—so it
+      can later serve as a token-level training target.
+    </p>
 
-      {/* ---- 01 ---- */}
-      <H2 id="compute">Compute spent where it is not needed</H2>
+    <Figure
+      n={1}
+      caption="Illustrative example of the adaptive rewrite operator on easy vs. hard problems. Toggle between Original and Self-rewritten to see how one prompt trims verification loops on easy math while inserting missing checks on trickier cases."
+    >
+      <SelfRefinementExplorer />
+    </Figure>
+
+    <Code language="markdown" file="rewrite_instruction.txt (excerpt)">
+      {REWRITE_PROMPT}
+    </Code>
+
+    <p>
+      Token counts alone are easy to game—a model can slash length by skipping thinking altogether (<em>trace
+      dropout</em>) or deleting load-bearing steps (<em>over-compression</em>).
+      <Sidenote n={2}>
+        The thesis benchmark tracks five recurring rewrite failure modes: trace dropout, parroting (copying
+        without trimming), meta-text contamination, answer drift, and over-compression—scoring every trace with
+        DeepSeek-V3.2 against up to three reference solution paths.
+      </Sidenote>
+      {' '}To catch those failures, I evaluated <code>Qwen3-1.7B</code> through <code>14B</code> <Cite ids={[7]} />{' '}
+      on a fixed 1,500-problem mathematics slice of OpenThoughts-114k <Cite ids={[8]} /> across final-answer
+      accuracy, token compression, structural efficiency, reflection quality, and step-level recall against
+      reference key steps:
+    </p>
+
+    <Figure
+      n={2}
+      caption="Average trace length before and after same-model self-refinement across 1,500 OpenThoughts-114k math problems (temperature 0.6, max 16,384 tokens). Every model cuts roughly four-fifths of its trace while improving accuracy."
+    >
+      <RewriteBenchmarkChart />
+    </Figure>
+
+    <Table
+      n={1}
+      caption="Full self-refinement benchmark on 1,500 OpenThoughts-114k math problems. Efficiency rises sharply and accuracy climbs at every size, but the small consistent dip in step recall already hints at over-compression risk."
+      columns={[
+        { key: 'model', label: 'Model' },
+        { key: 'acc', label: 'Accuracy', numeric: true },
+        { key: 'tok', label: 'Avg tokens', numeric: true },
+        { key: 'eff', label: 'Efficiency', numeric: true },
+        { key: 'rec', label: 'Step recall', numeric: true },
+        { key: 'ref', label: 'Reflection', numeric: true },
+      ]}
+      rows={[
+        { model: 'Qwen3-1.7B (orig → rew)', acc: '53.3% → 57.3%', tok: '7,638 → 1,405', eff: '0.651 → 0.802', rec: '0.841 → 0.764', ref: '0.667 → 0.668' },
+        { model: 'Qwen3-4B (orig → rew)', acc: '58.0% → 63.3%', tok: '7,355 → 1,250', eff: '0.600 → 0.799', rec: '0.890 → 0.857', ref: '0.765 → 0.777' },
+        { model: 'Qwen3-8B (orig → rew)', acc: '60.0% → 66.0%', tok: '7,579 → 1,421', eff: '0.614 → 0.796', rec: '0.901 → 0.864', ref: '0.814 → 0.797' },
+        { model: 'Qwen3-14B (orig → rew)', acc: '65.3% → 66.3%', tok: '6,233 → 1,340', eff: '0.611 → 0.792', rec: '0.928 → 0.870', ref: '0.818 → 0.806', highlight: true },
+      ]}
+    />
+
+    <p>
+      Self-refinement is a surprisingly strong test-time compressor: every model drops from roughly 6–8k tokens
+      to 1.2–1.4k (<strong>78–83% shorter</strong>) while final accuracy rises by <strong>+1.0 to +6.0
+      points</strong>. Look closely at the step-recall column, though: recall slips modestly across all four
+      sizes (<M>{'0.84\\text{–}0.93 \\to 0.76\\text{–}0.87'}</M>), flagging that even clean rewrites occasionally
+      drop a key intermediate check.
+    </p>
+
+    <H2 id="distill">Implicit on-policy distillation</H2>
+    <p>
+      Rewriting at inference time still runs the model twice—paying the full overthinking bill before trimming
+      it. To get conciseness on the <em>first pass</em>, we distill the rewrite behavior back into the student’s
+      weights using token-level <strong>on-policy distillation</strong> <Cite ids={[9, 10]} />.
+    </p>
+    <p>
+      The trick is <strong>implicit rewriting</strong>. Teacher and student start as the exact same model; the
+      teacher stays frozen while the student updates. For each training problem <M>x</M>, we precompute one
+      offline baseline trace <M>{'t_{\\text{static}}(x)'}</M>. During training, the student generates a live
+      rollout <M>y</M> seeing only the bare problem. We never sample a rewrite from the teacher—instead, we feed
+      the teacher the rewrite prompt plus <M>{'t_{\\text{static}}(x)'}</M> and ask it to <em>score</em> the
+      student’s own tokens <M>y</M> in a single forward pass.
+    </p>
+
+    <Figure
+      n={3}
+      caption="The implicit on-policy self-distillation loop. Because the teacher conditions on extra context the student never sees at inference time, this is context distillation pressed directly into the student’s default weights."
+    >
+      <DistillLoopDiagram />
+    </Figure>
+
+    <p>
+      At every token position <M>t</M> along the student’s live prefix, we minimize the reverse-KL divergence
+      from the student <M>{'\\pi_\\theta'}</M> to the rewrite-conditioned teacher{' '}
+      <M>{'\\pi_{\\text{teach}}'}</M>:
+    </p>
+
+    <Eq>{String.raw`\mathcal{L}(\theta) = \mathbb{E}_{y \sim \pi_\theta(\cdot \mid x)}\!\left[\sum_{t=1}^{|y|} D_{\mathrm{KL}}\!\Big(\pi_\theta(\cdot \mid x, y_{<t}) \;\big\|\; \pi_{\mathrm{teach}}\big(\cdot \mid p_{\mathrm{rewrite}}(x, t_{\mathrm{static}}), y_{<t}\big)\Big)\right]`}</Eq>
+
+    <p>
+      Staying on-policy guarantees that the student gets dense, token-level feedback on the exact prefixes it
+      actually produces—avoiding the exposure bias of offline fine-tuning—while requiring no ground-truth
+      answers and no separate reward model <Cite ids={[11]} />.
+      <Sidenote n={3}>
+        In practice, reverse KL is computed over the teacher’s <code>top-k = 512</code> logits per position
+        (zeroing the tail before softmax) to cut memory and focus gradients on plausible continuations. All four
+        models trained for 100 steps with AdamW (<M>{'\\text{lr} = 10^{-5}'}</M>, global batch 64).
+      </Sidenote>
+    </p>
+
+    <Code language="python" file="train_loop.py (sketch)">
+      {TRAIN_LOOP}
+    </Code>
+
+    <H2 id="results">What transfers into the weights</H2>
+    <p>
+      After 100 training steps, conciseness clearly moves into the weights. On a 128-problem held-out
+      OpenThoughts validation split, token usage falls by <strong>40–60%</strong> with no accuracy drop.
+    </p>
+    <p>
+      Evaluating out-of-distribution on <strong>MATH500</strong> and competition-hard <strong>AIME2025</strong>{' '}
+      (Avg@4, 16,384-token limit) reveals a sharper, more honest picture: <em>length transfers cleanly, but
+      adaptivity transfers only partway.</em>
+    </p>
+
+    <Figure
+      n={4}
+      caption="Baseline → distilled shift across Qwen3 sizes (Avg@4). On MATH500, the 14B arrow moves nearly horizontally left (−34.5% tokens for −0.9 pp). On harder AIME2025, every model loses accuracy, though scale steadily flattens the drop."
+    >
+      <DistillationTradeoffFigure />
+    </Figure>
+
+    <Table
+      n={2}
+      caption="Baseline vs. distilled checkpoints on MATH500 and AIME2025 (Avg@4, max 16,384 tokens). Larger models compress slightly less aggressively—and preserve markedly more accuracy."
+      columns={[
+        { key: 'model', label: 'Model' },
+        { key: 'mAcc', label: 'MATH500 acc', numeric: true },
+        { key: 'mTok', label: 'MATH500 Δtok', numeric: true },
+        { key: 'aAcc', label: 'AIME2025 acc', numeric: true },
+        { key: 'aTok', label: 'AIME2025 Δtok', numeric: true },
+      ]}
+      rows={[
+        { model: 'Qwen3-1.7B', mAcc: '90.9% → 85.3% (−5.6)', mTok: '−43.5%', aAcc: '35.8% → 22.3% (−13.5)', aTok: '−43.5%' },
+        { model: 'Qwen3-4B', mAcc: '95.5% → 92.8% (−2.7)', mTok: '−46.2%', aAcc: '52.4% → 40.4% (−12.0)', aTok: '−32.2%' },
+        { model: 'Qwen3-8B', mAcc: '96.1% → 94.2% (−1.9)', mTok: '−45.6%', aAcc: '54.2% → 43.7% (−10.5)', aTok: '−31.8%' },
+        { model: 'Qwen3-14B', mAcc: '96.2% → 95.3% (−0.9)', mTok: '−34.5%', aAcc: '60.0% → 51.7% (−8.3)', aTok: '−28.4%', highlight: true },
+      ]}
+    />
+
+    <Note label="Scale fixes two things at once">
       <p>
-        Reasoning models get their accuracy from <em>thinking longer</em>. Train a model with RL to produce long
-        chains of thought before answering, and accuracy on hard benchmarks climbs with the number of tokens it is
-        allowed to spend at inference time.<Cite ids={[1, 2, 3]} /> The same models, however,
-        keep thinking long after the problem has been solved. They allocate a wall of reasoning to <code style={ic}>2+3</code>,
-        re-derive the obvious, and second-guess correct answers, a pattern documented as <em>overthinking</em>.<Cite ids={[4]} />
+        As model size grows from 1.7B to 14B, the accuracy drop shrinks by 6× on MATH500 (−5.6 → −0.9 pp) and
+        by nearly 40% on AIME2025 (−13.5 → −8.3 pp). Two forces work together: larger models are better
+        self-editors—producing cleaner teacher log-probabilities—and they compress <em>less recklessly</em>{' '}
+        (−28.4% on AIME at 14B vs. −43.5% at 1.7B), keeping more of the verification budget hard problems need.
       </p>
-      <p>
-        Every extra token costs latency and money without buying accuracy. So you want the opposite of a fixed budget:
-        spend less on easy problems, keep the budget for hard ones. The catch is that &ldquo;how hard is this problem&rdquo;
-        is exactly the thing you do not know in advance.
-      </p>
-      <Pull>The target is reasoning whose length matches the difficulty of the problem in front of it, which sometimes means going longer.</Pull>
-      <p>
-        Plenty of methods chase this, and most lean on something external: a token budget conditioned on an estimated
-        difficulty, a verifier, a reward model, or preference pairs curated by a stronger teacher. Those signals are
-        powerful, but they are not always available, and they pull you out of the single-model setting.<Cite ids={[5]} /> The
-        question here is how far the <strong>self-contained</strong> version gets, with one frozen model, the problem,
-        and the model's own reasoning trace as the only inputs.
-      </p>
+    </Note>
 
-      {/* ---- 02 ---- */}
-      <H2 id="rewrite">Let the model rewrite itself</H2>
-      <p>
-        The first idea is self-refinement.<Cite ids={[6]} /> Take the model's own reasoning trace and ask the same model
-        to rewrite it to a length that matches how hard the problem actually was, rather than to a fixed length. If the
-        trace overthinks an easy problem, trim it. If it underthinks a hard one, deepen it. The rewrite has to stay{' '}
-        <em>in distribution</em>: it should read like a normal solution rather than edit notes or commentary about the
-        rewrite, because it is later used as a training signal.
-      </p>
+    <H2 id="limits">Where conciseness still hurts</H2>
+    <p>
+      The split between MATH500 (−0.9 pp at 14B) and AIME2025 (−8.3 pp at 14B) pinpoints the exact remaining
+      challenge. In this 100-step setup, the student mostly learns a uniformly terser default voice rather than
+      knowing when to stop compressing and dig deeper. That echoes the slight step-recall drop already visible
+      in Table 1.
+    </p>
+    <ul>
+      <li><strong>Training distribution:</strong> training on harder, more diverse problems—not just OpenThoughts math—should expose the student to cases where the rewrite teacher actually <em>expands</em> traces rather than always trimming them.</li>
+      <li><strong>Static teacher context:</strong> refreshing <M>{'t_{\\text{static}}(x)'}</M> during training (rather than keeping one initial frozen rollout) could prevent the teacher from over-penalizing useful exploration once the student is already terse.</li>
+      <li><strong>Closing the loop with diagnostics:</strong> monitoring step-level recall alongside token length during training can separate genuinely adaptive compression from blind shortening before downstream accuracy erodes.</li>
+    </ul>
 
-      <FigCard
-        title="Same operator, opposite directions"
-        unit="rewrite behavior"
-        caption={<><strong>Figure 1.</strong> The rewrite is adaptive by construction. The instruction asks the model to first
-          judge whether the original trace was overthinking or underthinking <em>for its true difficulty</em>, then trim or
-          expand accordingly, preserving the original voice, productive tangents, and self-corrections.</>}
-      >
-        <AdaptiveFigure />
-      </FigCard>
-
-      <p>
-        The whole mechanism is a prompt. It tells the model to act as a careful reader of its own monologue, keep the
-        voice intact, fix genuine errors, and delete only redundancy that leads nowhere, compressing{' '}
-        <em>only</em> when the problem is clearly overthought for its difficulty.
-      </p>
-
-      <CodeBlock lang="Prompt" file="rewrite_instruction.txt (excerpt)">
-        {cm('### TASK')}{'\n'}
-        {'You will receive a '}{ty('problem statement')}{' and a '}{ty('reasoning trace')}{'.'}{'\n'}
-        {'Ask yourself: was this problem easy, moderate, or hard for a'}{'\n'}
-        {'careful human thinker? Then decide whether the original reasoning'}{'\n'}
-        {'is '}{st('underthinking')}{' or '}{st('overthinking')}{'.'}{'\n\n'}
-        {'- easy + overthinking  → '}{fn('trim')}{' excess, keep the voice'}{'\n'}
-        {'- hard + underthinking → '}{fn('deepen')}{' it, add missing exploration'}{'\n\n'}
-        {cm('### THE ORIGINAL STYLE AND TONE MUST SURVIVE')}{'\n'}
-        {'Keep productive tangents and self-corrections. They are features.'}{'\n'}
-        {'DELETE only genuine redundancy that contributes nothing.'}{'\n'}
-        {'DO NOT summarize or compress unless the problem is clearly'}{'\n'}
-        {'overthought for its difficulty.'}
-      </CodeBlock>
-
-      <p>
-        The effect is large. Across Qwen3 models from 1.7B to 14B<Cite ids={[7]} /> on a math subset of
-        OpenThoughts-114k,<Cite ids={[8]} /> self-refinement strips <strong>78–83%</strong> of the reasoning trace while
-        final-answer accuracy goes <em>up</em>, by +1 to +6 points. The load-bearing steps survive; what gets cut is the
-        redundancy. Self-refinement is a strong test-time compression operator, and because the rewrites stay in
-        distribution they are clean enough to teach <em>back</em> to the model.
-      </p>
-
-      <FigCard
-        title="Original vs. rewritten reasoning length"
-        unit="avg tokens per generation · lower is better"
-        caption={<><strong>Figure 2.</strong> Self-refinement collapses each trace from roughly 6–8k tokens down to 1.2–1.4k,
-          a <strong>78–83%</strong> cut, while final-answer accuracy is preserved or improved across every model size.</>}
-      >
-        <BenchmarkChart />
-      </FigCard>
-
-      {/* ---- 04 ---- */}
-      <H2 id="distill">Distilling the behavior back in</H2>
-      <p>
-        Rewriting at inference time means running the model twice. The point of the thesis is to fold the behavior into
-        the model's <em>default</em> distribution, so it just reasons concisely on the first pass. The mechanism is
-        token-level <strong>on-policy distillation</strong>: instead of training on a fixed dataset of rewrites, the
-        student is supervised on the tokens it actually generates, which sidesteps the train–inference mismatch that
-        plagues offline imitation.<Cite ids={[9, 10]} />
-      </p>
-      <p>
-        The teacher and student are the <em>same model</em>, differing only in their prompt. The student sees the bare
-        problem. The teacher sees the problem, a frozen static trace of the student's own earlier attempt, and the
-        rewrite instruction, so its next-token distribution is shifted toward the concise, compute-optimal
-        continuation. No explicit rewrite is ever sampled from the teacher; it is used only as a <em>scorer</em>.
-      </p>
-
-      <FigCard
-        title="The on-policy rewrite-distillation loop"
-        unit="same weights, two prompts"
-        caption={<><strong>Figure 3.</strong> The student samples a live rollout; the teacher, identical weights under a
-          rewrite-conditioned prefix, scores those exact tokens. Because the teacher conditions on context the student
-          never sees at inference time, this is a form of context distillation: a context-conditioned teacher pressed into
-          a context-free student.</>}
-      >
-        <LoopDiagram />
-      </FigCard>
-
-      <p>
-        Concretely: for a live student completion <code style={ic}>y</code>, we evaluate the teacher's log-probabilities
-        on those same tokens under its rewrite-conditioned prefix, and update the student to reduce the reverse-KL
-        divergence between the two next-token distributions along the prefixes the student visits.
-      </p>
-
-      <Eq>
-        log π_teach(y | rewrite-prefix) = Σₜ log π_teach(yₜ | rewrite-prefix, y₍&lt;ₜ₎)<br /><br />
-        <span style={{ color: ACCENT, fontWeight: 600 }}>L(θ)</span>{' = 𝔼'}<sub>y~π_θ</sub>{' [ Σₜ D'}<sub>KL</sub>{'( π_θ(· | x, y₍<ₜ₎) ‖ π_teach(· | x, y₍<ₜ₎) ) ]'}
-      </Eq>
-
-      <p>
-        Reverse KL is mode-seeking, which suits this setting: a trace can be rewritten in many valid
-        ways, and it is better for the student to commit to one consistent concise style than to
-        spread probability across all of them. The teacher is the
-        same model frozen at its initial weights; the static trace is precomputed once, offline, per instance. The
-        training loop then alternates four steps:
-      </p>
-
-      <CodeBlock lang="Python" file="train_loop.py (sketch)">
-        {cm('# A. Offline, once: a frozen per-instance context')}{'\n'}
-        {'t_static[x] = extract_trace(student0.'}{fn('sample')}{'(x))'}{'\n\n'}
-        {kw('for')}{' x '}{kw('in')}{' batch:'}{'\n'}
-        {'    '}{cm('# B. Live, on-policy rollout from the *current* student')}{'\n'}
-        {'    y = student.'}{fn('sample')}{'(student_prompt(x))'}{'\n\n'}
-        {'    '}{cm('# C. Implicit rewrite: teacher scores the live tokens')}{'\n'}
-        {'    prefix = rewrite_prompt(x, t_static[x])'}{'\n'}
-        {'    logp_t = teacher.'}{fn('score')}{'(prefix, y)        '}{cm('# one forward pass')}{'\n\n'}
-        {'    '}{cm('# D. Update the student via reverse-KL distillation')}{'\n'}
-        {'    loss = '}{fn('reverse_kl')}{'(student(x, y), logp_t)'}{'\n'}
-        {'    loss.'}{fn('backward')}{'(); opt.'}{fn('step')}{'()'}
-      </CodeBlock>
-
-      <p>
-        Because the teacher grades the student's own prefixes, every token position gets a directional grade. The
-        supervision is dense, with no sparse sequence-level reward and no ground-truth answer anywhere in the
-        loop.<Cite ids={[11]} />
-      </p>
-
-      {/* ---- 05 ---- */}
-      <H2 id="weights">Folding conciseness into the weights</H2>
-      <p>
-        Trained across all four Qwen3 sizes and evaluated on MATH500 and AIME2025, the distilled checkpoints generate
-        <strong> 28–46% fewer tokens</strong> by default. The model reasons concisely on the first pass, with no second
-        rewrite and no inference-time overhead. The behaviour has moved into the weights.
-      </p>
-
-      <FigCard
-        caption={<><strong>Figure 4.</strong> The accuracy gap closes with scale on both benchmarks. On MATH500 it tightens to
-          just <strong>−0.9 points at 14B</strong>; on the harder AIME2025 it tightens from −13.5 to −8.3. Both lines bend toward
-          zero as the model grows.</>}
-      >
-        <ScalingChart />
-      </FigCard>
-
-      <p>
-        The effect strengthens with scale. As the underlying model gets stronger, the
-        rewrite-conditioned teacher gives sharper token-level guidance, and the student internalises
-        conciseness while keeping the robustness that hard problems require. Stronger models compress
-        harder <em>and</em> hold their accuracy.
-      </p>
-
-      {/* ---- 06 ---- */}
-      <H2 id="conclusion">What it adds up to</H2>
-      <p>
-        There are two separate results. First, a model can rewrite its own reasoning to the right length with no external
-        signal, cutting ~80% of the trace while improving correctness, which makes self-refinement a self-contained
-        test-time compression operator. Second, that behaviour is distillable: token-level on-policy self-distillation
-        bakes the conciseness into the model's default policy, and the trade improves as models scale.
-      </p>
-      <TickList items={[
-        <><strong>78–83%</strong> trace-token reduction from self-rewriting, with accuracy <strong>+1 to +6</strong> points.</>,
-        <><strong>28–46%</strong> fewer tokens after distillation; the behavior survives the transfer into the weights.</>,
-        <><strong>Self-contained</strong> end to end: one frozen model as its own teacher, no reward model, no difficulty labels, no ground-truth answers in the loop.</>,
-        <><strong>Scale helps.</strong> The downstream accuracy gap narrows with model size on both easy and hard benchmarks.</>,
-      ]} />
-
-      {/* ---- references ---- */}
-      <H2 id="references">References</H2>
-      <ol style={{ margin: '1rem 0 0', padding: 0, listStyle: 'none', counterReset: 'ref' }}>
-        {REFS.map(r => (
-          <li key={r.n} style={{
-            display: 'grid', gridTemplateColumns: '28px 1fr', gap: 10,
-            fontSize: '13.5px', color: SUBTLE, lineHeight: 1.5, marginBottom: '0.7rem',
-          }}>
-            <span style={{ fontFamily: MONO, fontSize: '11px', color: MUTED, paddingTop: 2 }}>[{r.n}]</span>
-            <span>
-              {r.text}{' '}
-              <a href={r.url} target="_blank" rel="noopener noreferrer" style={{ color: ACCENT, textDecoration: 'none', wordBreak: 'break-all' }}>
-                {r.url.replace(/^https?:\/\//, '')}
-              </a>
-            </span>
-          </li>
-        ))}
-      </ol>
-
-    </Article>
-  );
-};
+    <References refs={THESIS_REFS} bibtex={THESIS_BIBTEX} />
+  </Article>
+);
 
 export default BlogThesis;

@@ -1,5 +1,10 @@
 export type PostSlug = 'thesis' | 'simd' | 'blj' | 'ferret';
 
+export interface PostLink {
+  label: string;
+  url: string;
+}
+
 export interface PostMeta {
   slug: PostSlug;
   preview: string;
@@ -8,9 +13,11 @@ export interface PostMeta {
   title: string;
   dek: string;
   date: string;
+  readingTime: string;
   sortDate: number;
   href?: string;
-  repo?: { label: string; url: string };
+  repo?: PostLink;
+  extraLinks?: PostLink[];
 }
 
 export const POSTS: PostMeta[] = [
@@ -18,9 +25,10 @@ export const POSTS: PostMeta[] = [
     slug: 'ferret',
     preview: 'work/ferret.jpg',
     label: 'code search for coding agents',
-    title: 'How code search works, and what coding agents need from it',
-    dek: 'Coding agents search a repository about ten times per task, often four at once in separate worktrees. I built a trigram search engine for them and explain its parts with interactive figures: posting lists, regex plans, an exact early stop for the top 20 files, one index shared by every worktree, and searches that see the edit made a moment ago.',
+    title: 'How code search works, and what coding agents actually need from it',
+    dek: 'Coding agents navigate a repository by searching it roughly ten times per task—often four at once, in separate git worktrees. I built Ferret, a trigram search engine designed for that workload, and tested whether real agents actually benefit.',
     date: 'October 2026',
+    readingTime: '11 min read',
     sortDate: 202610,
     repo: { label: 'ferret', url: 'https://github.com/yllkryeziu/ferret' },
   },
@@ -29,9 +37,10 @@ export const POSTS: PostMeta[] = [
     preview: 'work/mario.jpg',
     label: 'breaking super mario 64 with rl',
     title: 'How much help does reinforcement learning need to break Super Mario 64?',
-    dek: "I trained 24 PPO agents to climb Mario's endless stairs using four different rewards. All six agents rewarded for backward speed reached the landing; none rewarded for height did. One found the backwards long jump with only a reward for finishing. Here is what the runs reveal about reward design and what the policies learned.",
+    dek: 'I trained 24 PPO agents across four reward functions to climb Peach’s endless staircase. Rewarding backward speed solved 6 of 6; rewarding height solved 0 of 6; and one agent rediscovered the backwards long jump with no hint at all.',
     date: 'September 2026',
-    sortDate: 202610,
+    readingTime: '9 min read',
+    sortDate: 202609,
     repo: { label: 'mario-blj', url: 'https://github.com/yllkryeziu/mario-blj' },
   },
   {
@@ -39,17 +48,23 @@ export const POSTS: PostMeta[] = [
     preview: 'work/distillation.jpg',
     label: 'models teaching themselves to reason adaptively',
     title: 'On-policy self-distillation for adaptive compute',
-    dek: 'Reasoning models overthink. I let a model rewrite its own reasoning to a length that matches the problem, then distilled that behaviour back into the weights, using no reward model, no difficulty labels and no ground-truth answers.',
+    dek: 'Reasoning models spend thousands of tokens double-checking trivial math. I let a frozen model judge and compress its own traces, then distilled that conciseness back into its weights—with no reward model, no difficulty labels, and no ground-truth answers.',
     date: 'February 2026',
+    readingTime: '7 min read',
     sortDate: 202602,
+    repo: { label: 'rewritebench', url: 'https://github.com/yllkryeziu/rewritebench' },
+    extraLinks: [
+      { label: 'nvidia-rl', url: 'https://github.com/yllkryeziu/nvidia-rl' },
+    ],
   },
   {
     slug: 'simd',
     preview: 'work/jni.jpg',
     label: 'what crossing jni actually costs',
     title: 'What crossing the JNI boundary actually costs',
-    dek: 'A SIMD JSON parser reached from Java runs 5.2x faster than the best JVM parser and allocates about a million times less heap. One crossing of the JNI boundary costs 10 nanoseconds, so what matters is not the boundary itself but how many times a design makes you cross it.',
+    dek: 'Calling simdjson from Java runs 5.2× faster than Jackson and allocates roughly a million times less heap. One JNI call costs only 10 nanoseconds—so the real design constraint isn’t the boundary, it’s how often your API makes you cross it.',
     date: 'October 2025',
+    readingTime: '8 min read',
     sortDate: 202510,
     repo: { label: 'simdjson-jni', url: 'https://github.com/yllkryeziu/simdjson-jni' },
   },

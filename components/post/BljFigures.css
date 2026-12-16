@@ -1,0 +1,168 @@
+.blj-fig .blj-step-controls {
+  margin-bottom: 12px;
+}
+
+.blj-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.blj-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.blj-band {
+  fill: color-mix(in srgb, var(--series-1) 18%, transparent);
+  stroke: var(--series-1);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.blj-band-lbl {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--series-1);
+}
+
+.blj-stair {
+  stroke: var(--series-grid);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+
+.blj-axis {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.blj-tick {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  fill: var(--color-text-muted);
+}
+
+.blj-seg {
+  stroke: var(--series-2);
+  stroke-width: 2;
+  opacity: 0.65;
+}
+
+.blj-seg.active {
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.blj-seg.leap {
+  stroke: var(--series-3);
+}
+
+.blj-dot {
+  fill: var(--series-2);
+  stroke: var(--color-bg);
+  stroke-width: 1.5;
+}
+
+.blj-dot.leap {
+  fill: var(--series-3);
+}
+
+.blj-dot.future {
+  fill: var(--series-mute);
+  opacity: 0.45;
+}
+
+.blj-val-lbl {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  fill: var(--color-text);
+}
+
+.blj-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.blj-metric span {
+  display: block;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.blj-metric strong {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.blj-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px 24px;
+  margin-bottom: 14px;
+}
+
+.blj-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  align-items: center;
+}
+
+.blj-slider label {
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
+.blj-slider output {
+  font: 12px var(--font-mono);
+  color: var(--color-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.blj-slider input {
+  grid-column: 1 / -1;
+}
+
+.blj-hop {
+  stroke: var(--series-1);
+  stroke-width: 1.75;
+}
+
+.blj-hop.hit {
+  stroke: var(--series-2);
+  stroke-dasharray: 3 3;
+}
+
+.blj-sample {
+  fill: var(--series-1);
+  stroke: var(--color-bg);
+  stroke-width: 1.5;
+}
+
+.blj-sample.hit {
+  fill: var(--series-2);
+}
+
+.blj-sample.clear {
+  fill: var(--series-3);
+}
+
+.blj-bad {
+  color: var(--series-2);
+}
+
+.blj-good {
+  color: var(--series-3);
+}

@@ -99,7 +99,7 @@ const EvolutionViewer: React.FC<{ study: typeof study }> = ({ study }) => {
   };
 
   return (
-    <Figure n={5} plain caption={
+    <Figure n={6} caption={
       <>
         64 copies of one speed policy, seed {study.trainingSeed}. First training success:{' '}
         {study.firstTrainingSuccess.toLocaleString('en-US')} steps. Copies reset after escaping,

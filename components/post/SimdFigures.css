@@ -1,0 +1,192 @@
+/* Interactive figures for the simdjson-JNI post. */
+
+.simd-lanes-wrap {
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.simd-grid {
+  display: inline-grid;
+  gap: 3px;
+  min-width: 100%;
+  font-family: var(--font-mono);
+}
+
+.simd-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.simd-row-lbl {
+  width: 112px;
+  flex-shrink: 0;
+  text-align: right;
+  padding-right: 10px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: var(--color-text-subtle);
+}
+
+.simd-cell {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  font-size: 11px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+  background: var(--color-bg);
+}
+
+.simd-cell.ch {
+  background: var(--color-border-light);
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.simd-cell.on-quote {
+  background: var(--series-1);
+  border-color: var(--series-1);
+  color: var(--color-bg);
+  font-weight: 600;
+}
+
+.simd-cell.on-str {
+  background: color-mix(in srgb, var(--series-4) 30%, transparent);
+  border-color: var(--series-4);
+  color: var(--color-text);
+}
+
+.simd-cell.on-raw {
+  background: color-mix(in srgb, var(--series-2) 22%, transparent);
+  border-color: var(--series-2);
+  color: var(--color-text);
+}
+
+.simd-cell.on-idx {
+  background: var(--series-3);
+  border-color: var(--series-3);
+  color: var(--color-bg);
+  font-weight: 700;
+}
+
+.simd-idx-strip {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font-size: 12px;
+}
+
+.simd-idx-pill {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--series-3) 14%, transparent);
+  color: var(--color-text);
+  border: 1px solid color-mix(in srgb, var(--series-3) 40%, transparent);
+}
+
+/* --- Amortization explorer --- */
+.simd-amort-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.simd-stat {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 0.65rem 0.8rem;
+}
+
+.simd-stat .k {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.simd-stat .v {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--color-text);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.simd-stat.warn {
+  border-color: var(--series-2);
+}
+
+.simd-bar-stack {
+  display: flex;
+  height: 20px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--color-border);
+  margin: 8px 0 6px;
+}
+
+.simd-bar-work {
+  background: var(--series-1);
+  transition: width 220ms ease;
+}
+
+.simd-bar-jni {
+  background: var(--series-2);
+  transition: width 220ms ease;
+}
+
+.simd-bar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.simd-bar-legend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+
+.simd-slider-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 3px 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.simd-slider-row label {
+  color: var(--color-text);
+  font-size: 12.5px;
+}
+
+.simd-slider-row output {
+  font: 12px var(--font-mono);
+  color: var(--color-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.simd-slider-row input {
+  grid-column: 1 / -1;
+}

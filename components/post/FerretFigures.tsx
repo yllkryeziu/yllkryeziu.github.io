@@ -1,57 +1,68 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { M6_DATA } from './m6Data';
 import { usePlotWidth } from './Charts';
 import './FerretFigures.css';
 
-const fmt = (n: number) => n.toLocaleString('en-US');
+/* ---------- Figure 1: Minimal 3-file trigram lookup ---------- */
 
-/* ---------- Figure 1: a trigram index over eight chunks ---------- */
-
-const CORPUS = [
-  { path: 'src/http/parse_request.c', text: 'int parse_request(struct conn *c) {\n  struct request *req = read_header(c);\n  return parse_body(req);\n}' },
-  { path: 'src/http/server.c · 1', text: 'static void on_readable(struct conn *c) {\n  if (parse_request(c) < 0)\n    close_conn(c);\n}' },
-  { path: 'src/http/server.c · 2', text: '/* Requests are parsed in place; see\n   parse_request.c for the grammar. */\nvoid serve(int fd) { loop(fd); }' },
-  { path: 'src/util/fields.c', text: 'void spread_fields(struct row *r) {\n  /* hot path, see profile */\n  copy_field(r, 0);\n}' },
-  { path: 'src/util/timing.c', text: '/* time each read_file call */\nlong read_file_ns(const char *path) {\n  return elapsed(open_file(path));\n}' },
-  { path: 'src/ui/theme.c', text: '/* U+212A KELVIN SIGN, not K */\nconst char *label = "BLACK";\nvoid set_color(int c) { paint(c); }' },
-  { path: 'README.md', text: 'Ferret routes each request after\nparse_request() has read it.' },
-  { path: 'tests/parse_test.c', text: 'TEST(Parse, Request) {\n  EXPECT_EQ(parse_request(&fake), 0);\n}' },
+const FILES = [
+  {
+    id: 0,
+    path: 'src/http/parse.c',
+    text: 'int parse_request(conn *c) {\n  return read_body(c);\n}',
+  },
+  {
+    id: 1,
+    path: 'src/util/fields.c',
+    text: 'void spread_fields(row *r) {\n  copy_file(r, 0);\n}',
+  },
+  {
+    id: 2,
+    path: 'src/util/io.c',
+    text: 'long read_file(const char *p) {\n  return open_fd(p);\n}',
+  },
 ];
 
-// Ferret folds case at index time: A-Z, plus the two non-ASCII letters RE2 treats as case
-// variants of ASCII ones. Each maps to one UTF-16 unit, so offsets survive folding.
-function fold(s: string): string {
-  let out = '';
-  for (const ch of s) {
-    if (ch >= 'A' && ch <= 'Z') out += ch.toLowerCase();
-    else if (ch === 'K') out += 'k';
-    else if (ch === 'ſ') out += 's';
-    else out += ch;
+function trigramsOf(text: string): Set<string> {
+  const s = new Set<string>();
+  for (const line of text.toLowerCase().split('\n')) {
+    for (let i = 0; i + 3 <= line.length; i++) s.add(line.slice(i, i + 3));
   }
-  return out;
+  return s;
 }
 
-// Trigrams never cross a line break, as in Ferret.
-const POSTINGS = new Map<string, number[]>();
-CORPUS.forEach((chunk, id) => {
-  const seen = new Set<string>();
-  for (const line of fold(chunk.text).split('\n')) {
-    for (let i = 0; i + 3 <= line.length; i++) seen.add(line.slice(i, i + 3));
-  }
-  for (const tri of seen) {
-    if (!POSTINGS.has(tri)) POSTINGS.set(tri, []);
-    POSTINGS.get(tri)!.push(id);
-  }
-});
+const FILE_TRIS = FILES.map(f => trigramsOf(f.text));
 
-const Highlighted: React.FC<{ text: string; query: string }> = ({ text, query }) => (
+const QUERY_CASES: {
+  query: string;
+  label: string;
+  explain: string;
+}[] = [
+  {
+    query: 'parse_request',
+    label: 'parse_request',
+    explain: 'Intersecting all 11 trigrams narrows the search straight to file 0—skipping files 1 and 2 without reading a byte of them.',
+  },
+  {
+    query: 'read_file',
+    label: 'read_file (false candidate)',
+    explain: 'File 1 never contains "read_file", yet "spread_fields" and "copy_file" together supply every one of its 7 trigrams. The verifier catches and discards it.',
+  },
+  {
+    query: 're',
+    label: 're (too short for a trigram)',
+    explain: 'A 2-character query has no trigram of its own, so Ferret takes the union of every indexed trigram containing "re"—still pruning chunks that never contain it.',
+  },
+];
+
+const HighlightMatch: React.FC<{ text: string; query: string }> = ({ text, query }) => (
   <>
     {text.split('\n').map((line, li) => {
       const parts: React.ReactNode[] = [];
-      const folded = fold(line);
+      const low = line.toLowerCase();
       let i = 0;
       let at: number;
-      while (query && (at = folded.indexOf(query, i)) !== -1) {
+      while (query && (at = low.indexOf(query, i)) !== -1) {
         parts.push(line.slice(i, at), <mark key={at}>{line.slice(at, at + query.length)}</mark>);
         i = at + query.length;
       }
@@ -61,471 +72,385 @@ const Highlighted: React.FC<{ text: string; query: string }> = ({ text, query })
   </>
 );
 
-const PRESETS = ['parse_request', 'read_file', 'black', 're'];
-
 export const TrigramFigure: React.FC = () => {
-  const [raw, setRaw] = useState('parse_request');
-  const q = fold(raw.trim());
-  const ids = CORPUS.map((_, i) => i);
-  let mode: 'tri' | 'short' | 'scan';
-  let rows: { t: string; ids: Set<number> }[] = [];
-  let candidates: Set<number>;
+  const [idx, setIdx] = useState(1); // Open on the illuminating false-candidate case
+  const c = QUERY_CASES[idx];
+  const q = c.query;
+
+  let chips: { tri: string; hits: number[] }[] = [];
+  let candidates: boolean[];
+
   if (q.length >= 3) {
-    mode = 'tri';
     const tris: string[] = [];
     for (let i = 0; i + 3 <= q.length; i++) {
       const t = q.slice(i, i + 3);
       if (!tris.includes(t)) tris.push(t);
     }
-    rows = tris.map(t => ({ t, ids: new Set(POSTINGS.get(t) ?? []) }));
-    candidates = new Set(ids.filter(id => rows.every(r => r.ids.has(id))));
-  } else if (q.length === 2) {
-    // Ferret's short-query path: the union of every trigram that contains the query.
-    mode = 'short';
-    rows = [...POSTINGS.keys()].filter(t => t.includes(q)).sort().map(t => ({ t, ids: new Set(POSTINGS.get(t)) }));
-    candidates = new Set(ids.filter(id => rows.some(r => r.ids.has(id))));
+    chips = tris.map(tri => ({
+      tri,
+      hits: FILES.filter((_, fi) => FILE_TRIS[fi].has(tri)).map(f => f.id),
+    }));
+    candidates = FILES.map((_, fi) => tris.every(t => FILE_TRIS[fi].has(t)));
   } else {
-    mode = 'scan';
-    candidates = new Set(ids);
+    const matchingTris = new Set<string>();
+    FILE_TRIS.forEach(set => set.forEach(t => { if (t.includes(q)) matchingTris.add(t); }));
+    chips = [...matchingTris].sort().slice(0, 6).map(tri => ({
+      tri,
+      hits: FILES.filter((_, fi) => FILE_TRIS[fi].has(tri)).map(f => f.id),
+    }));
+    candidates = FILES.map((_, fi) => [...matchingTris].some(t => FILE_TRIS[fi].has(t)));
   }
-  const shown = rows.slice(0, 12);
-  const hits = CORPUS.map((chunk, i) =>
-    candidates.has(i) && q.length > 0 && fold(chunk.text).split('\n').some(line => line.includes(q)));
-  const matches = hits.filter(Boolean).length;
-  const lead = mode === 'tri' ? `${rows.length} trigrams` : mode === 'short' ? `${rows.length} trigrams contain “${q}”` : 'Shorter than two characters';
-  const total = mode === 'tri' ? 'all of them' : mode === 'short' ? 'any of them' : 'every chunk';
+
+  const verified = FILES.map((f, fi) => candidates[fi] && f.text.toLowerCase().includes(q));
 
   return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        <label htmlFor="ferret-query">Query</label>
-        <input id="ferret-query" type="text" value={raw} autoComplete="off" spellCheck={false}
-          onChange={event => setRaw(event.target.value)} />
-        <span className="hint">Try</span>
-        {PRESETS.map(p => (
-          <button key={p} type="button" className="mono" aria-pressed={raw === p} onClick={() => setRaw(p)}>{p}</button>
-        ))}
-      </div>
-      <div className="ferret-tri">
-        <div>
-          <div className="ferret-matrix-wrap">
-            <table className="ferret-matrix">
-              <thead>
-                <tr><th />{CORPUS.map((_, i) => <th key={i}>{i}</th>)}</tr>
-              </thead>
-              <tbody>
-                {shown.map(r => (
-                  <tr key={r.t}>
-                    <td className="tri">{r.t}</td>
-                    {CORPUS.map((_, i) => (
-                      <td key={i}><span className={`ferret-cell${r.ids.has(i) ? ' on' : ''}`} title={r.ids.has(i) ? 'contains' : 'does not contain'} /></td>
-                    ))}
-                  </tr>
-                ))}
-                {rows.length > shown.length && (
-                  <tr><td className="more" colSpan={CORPUS.length + 1}>+ {rows.length - shown.length} more trigrams</td></tr>
-                )}
-                <tr className="total">
-                  <td className="tri">{total}</td>
-                  {CORPUS.map((_, i) => <td key={i}><span className={`ferret-cell${candidates.has(i) ? ' all' : ''}`} /></td>)}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="ferret-readout" aria-live="polite">
-            {lead} · <strong>{candidates.size}</strong> of {CORPUS.length} chunks are candidates · <strong>{matches}</strong> contain a match.
-          </p>
-        </div>
-        <div className="ferret-chunks">
-          {CORPUS.map((chunk, i) => {
-            const isCandidate = candidates.has(i);
-            const cls = !isCandidate ? 'dim' : hits[i] ? 'match' : 'false';
-            return (
-              <div key={chunk.path} className={`ferret-chunk ${cls}`}>
-                <div className="path">
-                  <span>{i} · {chunk.path}</span>
-                  {!isCandidate
-                    ? <span className="ferret-tag none">not a candidate</span>
-                    : hits[i] ? <span className="ferret-tag match">match</span> : <span className="ferret-tag false">false candidate</span>}
-                </div>
-                <pre><Highlighted text={chunk.text} query={isCandidate ? q : ''} /></pre>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* ---------- Figure 2: regex plans, as printed by `ferret plan --regex` ---------- */
-
-const PLANS = [
-  { pat: 'parse_request', query: '"_re" & "ars" & "e_r" & "equ" & "est" & "par" & "que" & "req" & "rse" & "se_" & "ues"', literal: 'e_reque',
-    note: 'A literal is the simplest regex: every trigram is required. The prefilter literal is the longest run without k or s, between the two s’s.' },
-  { pat: 'handle_(read|write)', query: '"and" & "dle" & "han" & "le_" & "ndl" & (("ead" & "rea") | ("ite" & "rit" & "wri")) & (("_re" & "e_r") | ("_wr" & "e_w"))', literal: 'handle_',
-    note: 'The alternation becomes an OR. The last group comes from joining the suffix “e_” of handle_ with the prefixes of read and write: trigrams that span the boundary.' },
-  { pat: 'colou?r', query: '"col" & "olo" & ("lor" | "our")', literal: 'colo',
-    note: 'The optional u gives two exact strings, color and colour. Their shared trigrams are required, and the ones that differ become an OR.' },
-  { pat: 'Item.*path', query: '"ath" & "ite" & "pat" & "tem"', literal: 'item',
-    note: '.* can match anything, including nothing, so it contributes no trigrams. Both sides must still appear, so their trigrams are ANDed.' },
-  { pat: 'test\\w*Headers', query: '"ade" & "der" & "ead" & "ers" & "est" & "hea" & "tes"', literal: 'header',
-    note: '\\w* is like .* for the planner. The literal header comes from headers with its final s dropped.' },
-  { pat: '(?:WindowHandler|ConvertSettingsToDictionary)', query: '("and" & "dle" & "dow" & "han" & "ind" & "ler" & "ndl" & "ndo" & "owh" & "wha" & "win") | ("ary" & "con" & "cti" & "dic" & "ert" & "ett" & "gst" & "ict" & "ing" & "ion" & "nar" & "ngs" & "nve" & "odi" & "ona" & "onv" & "rts" & "set" & "sto" & "tin" & "tio" & "tod" & "tse" & "tti" & "ver")', literal: 'none',
-    note: 'No single literal is shared by both branches, so there is none for the prefilter. The trigram plan is fine; the cost was in the file-name scan of section 4, now done once per branch.' },
-];
-
-type PlanNode = { t: 'tri'; v: string } | { t: 'and' | 'or'; xs: PlanNode[] };
-
-function parsePlan(s: string): PlanNode {
-  let i = 0;
-  const ws = () => { while (s[i] === ' ') i++; };
-  const atom = (): PlanNode => {
-    ws();
-    if (s[i] === '(') { i++; const e = expr(); ws(); i++; return e; }
-    const j = s.indexOf('"', i + 1);
-    const v = s.slice(i + 1, j);
-    i = j + 1;
-    return { t: 'tri', v };
-  };
-  const and = (): PlanNode => {
-    const xs = [atom()];
-    ws();
-    while (s[i] === '&') { i++; xs.push(atom()); ws(); }
-    return xs.length === 1 ? xs[0] : { t: 'and', xs };
-  };
-  const expr = (): PlanNode => {
-    const xs = [and()];
-    ws();
-    while (s[i] === '|') { i++; xs.push(and()); ws(); }
-    return xs.length === 1 ? xs[0] : { t: 'or', xs };
-  };
-  return expr();
-}
-
-const PlanTree: React.FC<{ node: PlanNode }> = ({ node }) => {
-  if (node.t === 'tri') return <span className="ferret-chip">{node.v}</span>;
-  return (
-    <div className={`ferret-node ${node.t}`}>
-      <div className="ferret-node-label">{node.t === 'and' ? 'all of' : 'any of'}</div>
-      <div className="ferret-node-kids">{node.xs.map((x, i) => <PlanTree key={i} node={x} />)}</div>
-    </div>
-  );
-};
-
-export const PlanFigure: React.FC = () => {
-  const [k, setK] = useState(1);
-  const plan = PLANS[k];
-  const tree = useMemo(() => {
-    const parsed = parsePlan(plan.query);
-    return parsed.t === 'tri' ? { t: 'and' as const, xs: [parsed] } : parsed;
-  }, [plan.query]);
-  return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        {PLANS.map((p, i) => (
-          <button key={p.pat} type="button" className="mono" aria-pressed={i === k} onClick={() => setK(i)}>
-            {p.pat.length > 24 ? `${p.pat.slice(0, 22)}…` : p.pat}
+    <div className="distill-widget ferret-fig">
+      <div className="distill-controls">
+        <span className="distill-hint">Query</span>
+        {QUERY_CASES.map((item, i) => (
+          <button key={item.query} type="button" className="mono" aria-pressed={i === idx} onClick={() => setIdx(i)}>
+            {item.label}
           </button>
         ))}
       </div>
-      <dl className="ferret-plan-meta">
-        <dt>pattern</dt><dd>{plan.pat}</dd>
-        <dt>literal</dt><dd>{plan.literal}</dd>
-      </dl>
-      <PlanTree node={tree} />
-      <p className="ferret-plan-note">{plan.note}</p>
-    </div>
-  );
-};
 
-/* ---------- Figure 3: the safe early stop ---------- */
-
-const K = 3;
-const SCALE = 50000;
-const DOCS = ([
-  ['src/http/router.c', 30000, 0, 1, 2], ['src/http/server.c', 29500, 0, 1, 1],
-  ['src/http/parse_request.c', 29000, 1, 1, 6], ['src/core/conn.c', 27000, 0, 0, 1],
-  ['src/util/log.c', 26500, 0, 0, 2], ['src/proxy/forward.c', 25000, 0, 1, 3],
-  ['src/http/client.c', 24000, 0, 1, 1], ['src/http/parse_request.h', 23000, 1, 1, 2],
-  ['src/api/handlers.c', 20000, 0, 1, 4], ['src/legacy/old_parse.c', 19000, 0, 0, 2],
-  ['src/cli/main.c', 17000, 0, 0, 1], ['src/http/tls.c', 15000, 0, 1, 1],
-  ['src/support/fakes.c', 13000, 0, 1, 1], ['src/ws/upgrade.c', 11000, 0, 0, 1],
-  ['src/admin/parse_request_stats.c', 9000, 1, 0, 1], ['src/misc/notes.c', 7000, 0, 0, 1],
-] as [string, number, number, number, number][]).map(([path, prior, n, t, count]) => ({ path, prior, N: !!n, T: !!t, count }));
-
-type Doc = typeof DOCS[number];
-type DocState = 'pending' | 'verified' | 'counted' | 'skipped';
-interface Sim { mode: number; i: number; heap: { s: number; i: number }[]; state: DocState[]; stopped: boolean; msg: string }
-
-const countBoost = (c: number) => Math.min(4096, 1024 * (1 + Math.floor(Math.log2(c))));
-const score = (d: Doc) => d.prior + (d.N ? 8192 : 0) + (d.T ? 8192 : 0) + countBoost(d.count);
-function ceiling(d: Doc, mode: number) {
-  if (mode === 0) return 20480;
-  if (mode === 1) return d.N ? 20480 : 12288;
-  return (d.N ? 8192 : 0) + (d.T ? 8192 : 0) + 4096;
-}
-const freshSim = (mode: number): Sim => ({
-  mode, i: 0, heap: [], state: DOCS.map(() => 'pending'), stopped: false,
-  msg: 'The heap fills with the first three files. Press Step.',
-});
-const worstOf = (sim: Sim) => (sim.heap.length >= K ? Math.min(...sim.heap.map(h => h.s)) : null);
-
-function stepSim(sim: Sim): Sim {
-  if (sim.stopped) return sim;
-  const next: Sim = { ...sim, heap: [...sim.heap], state: [...sim.state] };
-  const d = DOCS[next.i];
-  const worst = worstOf(next);
-  if (worst !== null) {
-    let best = -1;
-    let bestJ = -1;
-    for (let j = next.i; j < DOCS.length; j++) {
-      const bound = DOCS[j].prior + ceiling(DOCS[j], next.mode);
-      if (bound > best) { best = bound; bestJ = j; }
-    }
-    if (best < worst) {
-      for (let j = next.i; j < DOCS.length; j++) next.state[j] = 'skipped';
-      next.stopped = true;
-      next.msg = `Stop. The best any remaining file could score is ${fmt(best)} (${DOCS[bestJ].path}), below the heap’s worst, ${fmt(worst)}. ${DOCS.length - next.i} files are never read, and the top three are exact.`;
-      return next;
-    }
-    const own = d.prior + ceiling(d, next.mode);
-    if (own < worst) {
-      next.state[next.i] = 'counted';
-      next.msg = `${d.path} can reach at most ${fmt(own)}, below the heap’s worst ${fmt(worst)}, so its matches are only counted. The search cannot stop yet: ${DOCS[bestJ].path} could still reach ${fmt(best)}.`;
-      next.i++;
-      return next;
-    }
-  }
-  const s = score(d);
-  next.state[next.i] = 'verified';
-  next.heap.push({ s, i: next.i });
-  next.heap.sort((a, b) => b.s - a.s);
-  let entered = true;
-  if (next.heap.length > K) entered = next.heap.pop()!.i !== next.i;
-  const parts = [`prior ${fmt(d.prior)}`, d.N ? 'name 8,192' : '', d.T ? 'identifier 8,192' : '', `count ${fmt(countBoost(d.count))}`].filter(Boolean);
-  next.msg = `Verified ${d.path}: score ${fmt(s)} = ${parts.join(' + ')}. ${next.heap.length < K ? 'The heap is filling.' : entered ? 'It enters the top three.' : 'It does not beat the top three.'}`;
-  next.i++;
-  if (next.i >= DOCS.length) { next.stopped = true; next.msg += ' Every file was read.'; }
-  return next;
-}
-
-const MODES = ['Basic', '+ name-aware', '+ code-token'];
-
-export const TopKFigure: React.FC = () => {
-  const [sim, setSim] = useState<Sim>(() => freshSim(0));
-  const worst = worstOf(sim);
-  const top = new Set(sim.heap.map(h => h.i));
-  const pct = (v: number) => `${(100 * Math.min(v, SCALE) / SCALE).toFixed(2)}%`;
-  const count = (k: DocState) => sim.state.filter(x => x === k).length;
-  const runToStop = () => {
-    let s = sim;
-    for (let guard = 0; !s.stopped && guard < 64; guard++) s = stepSim(s);
-    setSim(s);
-  };
-  return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        <span className="hint">Bound</span>
-        {MODES.map((label, mode) => (
-          <button key={label} type="button" aria-pressed={sim.mode === mode} onClick={() => setSim(freshSim(mode))}>{label}</button>
+      <div className="ft-trigrams">
+        <span className="distill-hint">{q.length >= 3 ? 'Intersect posting lists:' : 'Union containing trigrams:'}</span>
+        {chips.slice(0, 7).map(ch => (
+          <span key={ch.tri} className="ft-chip">
+            {ch.tri} → <b>[{ch.hits.join(', ')}]</b>
+          </span>
         ))}
-        <span className="spacer" />
-        <button type="button" disabled={sim.stopped} onClick={() => setSim(stepSim(sim))}>Step</button>
-        <button type="button" disabled={sim.stopped} onClick={runToStop}>Run to the stop</button>
-        <button type="button" onClick={() => setSim(freshSim(sim.mode))}>Reset</button>
+        {chips.length > 7 && <span className="distill-hint">+{chips.length - 7} more</span>}
       </div>
-      <div className="ferret-stats">
-        <div className="ferret-stat ver"><div className="k">Verified</div><div className="v">{count('verified')}</div></div>
-        <div className="ferret-stat cnt"><div className="k">Counted only</div><div className="v">{count('counted')}</div></div>
-        <div className="ferret-stat skp"><div className="k">Never read</div><div className="v">{count('skipped')}</div></div>
-        <div className="ferret-stat top"><div className="k">Heap’s worst</div><div className="v">{worst === null ? '–' : fmt(worst)}</div></div>
-      </div>
-      <div className="ferret-axis">
-        <div />
-        <div className="ferret-ticks">
-          {[0, 10000, 20000, 30000, 40000, 50000].map(v => <span key={v} style={{ left: `${(100 * v) / SCALE}%` }}>{v / 1000}k</span>)}
-        </div>
-        <div />
-      </div>
-      <div className="ferret-rows">
-        {DOCS.map((d, i) => {
-          const st = sim.state[i];
-          const isTop = top.has(i) && st === 'verified';
-          const label = st === 'pending' ? '' : st === 'verified' ? (isTop ? 'top 3' : 'verified') : st === 'counted' ? 'counted' : 'never read';
-          const c = ceiling(d, sim.mode);
+
+      <div className="ft-files">
+        {FILES.map((f, fi) => {
+          const isCand = candidates[fi];
+          const isMatch = verified[fi];
+          const cls = !isCand ? 'dim' : isMatch ? 'match' : 'false';
           return (
-            <div key={d.path} className={`ferret-row${!sim.stopped && i === sim.i ? ' next' : ''}${isTop ? ' top3' : ''}${st === 'skipped' ? ' skipped' : ''}`}>
-              <div className="lbl" title={d.path}><span className="flags">{d.N ? 'N' : '·'}{d.T ? 'T' : '·'}</span> {d.path}</div>
-              <div className="ferret-track track">
-                <div className="ferret-prior" style={{ width: pct(d.prior) }} />
-                <div className="ferret-ceil" style={{ left: pct(d.prior), width: `${(100 * Math.min(c, SCALE - d.prior) / SCALE).toFixed(2)}%` }} />
-                {st === 'verified' && <div className="ferret-dot" style={{ left: pct(score(d)) }} title={`score ${fmt(score(d))}`} />}
-                {worst !== null && <div className="ferret-worst" style={{ left: pct(worst) }} />}
+            <div key={f.id} className={`ft-file ${cls}`}>
+              <div className="ft-file-head">
+                <span>{f.id} · {f.path}</span>
+                {!isCand
+                  ? <span className="ft-badge skip">skipped</span>
+                  : isMatch
+                    ? <span className="ft-badge match">match</span>
+                    : <span className="ft-badge false">false candidate</span>}
               </div>
-              <div className={`ferret-state ${isTop ? 'top' : st}`}>{label}</div>
+              <pre><HighlightMatch text={f.text} query={isCand ? q : ''} /></pre>
             </div>
           );
         })}
       </div>
-      <p className="ferret-log" aria-live="polite">{sim.msg}</p>
-      <div className="ferret-legend">
-        <span><i style={{ background: 'var(--series-mute)' }} />prior</span>
-        <span><i style={{ background: 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--series-1) 30%, transparent) 0 3px, transparent 3px 6px)' }} />boosts it might still earn</span>
-        <span><i style={{ background: 'var(--series-1)', borderRadius: '50%', width: 9, height: 9 }} />verified score</span>
-        <span><i style={{ background: 'var(--series-3)', borderRadius: '50%', width: 9, height: 9 }} />in the top 3</span>
-        <span><i style={{ borderTop: '2px dashed var(--series-2)', height: 0 }} />heap’s worst score</span>
-        <span className="mono">N = name can match · T = whole token in code</span>
-      </div>
+
+      <p className="distill-readout" aria-live="polite">{c.explain}</p>
     </div>
   );
 };
 
-/* ---------- Figure 4: three worktrees, one index ---------- */
+/* ---------- Figure 2: Clean static regex -> trigram query diagram ---------- */
 
-const BLOB_COLOR: Record<string, string> = {
-  a1f: '#2a78d6', '3c9': '#1a9e72', '77b': '#c98500', e01: '#8a837a', '9d4': '#d95926', b52: '#8a5cc4', c08: '#3f7a5e',
-};
-const PATHS = ['src/parse.c', 'src/server.c', 'include/req.h', 'README.md'];
-const BASE: Record<string, string> = { 'src/parse.c': 'a1f', 'src/server.c': '3c9', 'include/req.h': '77b', 'README.md': 'e01' };
-const V = (o: Record<string, string> = {}) => ({ ...BASE, ...o });
-const STEPS: {
-  title: string; text: string; views: Record<string, string>[]; segs: string[][]; mem: string[]; changed: [number, string][]; fresh: string[];
-}[] = [
-  { title: 'Three worktrees at one commit', text: 'Three agents check out the same commit. Their views name the same four blobs, so the index stores each file once. Each blob has one reference per worktree.',
-    views: [V(), V(), V()], segs: [['a1f', '3c9', '77b', 'e01']], mem: [], changed: [], fresh: [] },
-  { title: 'Agent 2 edits src/parse.c', text: 'The new content is a new blob, 9d4. It goes into the in-memory table and is searchable at once. Only agent 2’s view changes; agents 1 and 3 still see a1f.',
-    views: [V(), V({ 'src/parse.c': '9d4' }), V()], segs: [['a1f', '3c9', '77b', 'e01']], mem: ['9d4'], changed: [[1, 'src/parse.c']], fresh: ['9d4'] },
-  { title: 'Agent 3 writes the same change', text: 'Same bytes, same object ID. Ferret already has 9d4, so nothing is indexed again; agent 3’s view just points at it.',
-    views: [V(), V({ 'src/parse.c': '9d4' }), V({ 'src/parse.c': '9d4' })], segs: [['a1f', '3c9', '77b', 'e01']], mem: ['9d4'], changed: [[2, 'src/parse.c']], fresh: [] },
-  { title: 'Agent 1 checks out a branch', text: 'Two files differ on the branch, so two new blobs enter the in-memory table. The index grows by the size of the diff, not the size of the repository.',
-    views: [V({ 'src/server.c': 'b52', 'include/req.h': 'c08' }), V({ 'src/parse.c': '9d4' }), V({ 'src/parse.c': '9d4' })], segs: [['a1f', '3c9', '77b', 'e01']], mem: ['9d4', 'b52', 'c08'], changed: [[0, 'src/server.c'], [0, 'include/req.h']], fresh: ['b52', 'c08'] },
-  { title: 'The in-memory table flushes', text: 'The table becomes an immutable segment on disk. Views name blobs, not positions in files, so no view changes and no search notices.',
-    views: [V({ 'src/server.c': 'b52', 'include/req.h': 'c08' }), V({ 'src/parse.c': '9d4' }), V({ 'src/parse.c': '9d4' })], segs: [['a1f', '3c9', '77b', 'e01'], ['9d4', 'b52', 'c08']], mem: [], changed: [], fresh: [] },
-  { title: 'Agent 1 switches back', text: 'Agent 1’s view points at the original blobs again. b52 and c08 have no references left, but a search that started earlier may still read them, so they wait out the grace period.',
-    views: [V(), V({ 'src/parse.c': '9d4' }), V({ 'src/parse.c': '9d4' })], segs: [['a1f', '3c9', '77b', 'e01'], ['9d4', 'b52', 'c08']], mem: [], changed: [[0, 'src/server.c'], [0, 'include/req.h']], fresh: [] },
-  { title: 'Compaction drops the dead blobs', text: 'After the grace period, compaction merges the segments without b52 and c08. Every view is unchanged.',
-    views: [V(), V({ 'src/parse.c': '9d4' }), V({ 'src/parse.c': '9d4' })], segs: [['a1f', '3c9', '77b', 'e01', '9d4']], mem: [], changed: [], fresh: [] },
+export const PlanFigure: React.FC = () => (
+  <div className="ferret-fig ft-plan-rows" role="img" aria-label="How three regex structures compile into trigram AND/OR queries">
+    <div className="ft-plan-row">
+      <div className="ft-plan-pat">get.*Value</div>
+      <div className="ft-plan-arrow">→</div>
+      <div className="ft-plan-expr">
+        <span className="ft-tri">get</span>
+        <span className="ft-op">AND</span>
+        <span className="ft-tri">val</span>
+        <span className="ft-tri">alu</span>
+        <span className="ft-tri">lue</span>
+      </div>
+      <div className="ft-plan-sub">
+        Wildcards contribute nothing, but both anchored literals must appear somewhere in the chunk.
+      </div>
+    </div>
+
+    <div className="ft-plan-row">
+      <div className="ft-plan-pat">colou?r</div>
+      <div className="ft-plan-arrow">→</div>
+      <div className="ft-plan-expr">
+        <span className="ft-tri">col</span>
+        <span className="ft-tri">olo</span>
+        <span className="ft-op">AND</span>
+        <span className="ft-or-box">
+          <span className="ft-tri">lor</span>
+          <span className="ft-op or">OR</span>
+          <span className="ft-tri">our</span>
+        </span>
+      </div>
+      <div className="ft-plan-sub">
+        Optional characters and alternations keep shared trigrams in an AND and branch on the differing endings.
+      </div>
+    </div>
+
+    <div className="ft-plan-row">
+      <div className="ft-plan-pat">handle_(read|write)</div>
+      <div className="ft-plan-arrow">→</div>
+      <div className="ft-plan-expr">
+        <span className="ft-tri">han</span>
+        <span className="ft-tri">…</span>
+        <span className="ft-tri">le_</span>
+        <span className="ft-op">AND</span>
+        <span className="ft-or-box">
+          <span className="ft-tri">e_r</span>
+          <span className="ft-tri">_re</span>
+          <span className="ft-tri">rea</span>
+          <span className="ft-tri">ead</span>
+          <span className="ft-op or">OR</span>
+          <span className="ft-tri">e_w</span>
+          <span className="ft-tri">_wr</span>
+          <span className="ft-tri">wri</span>
+          <span className="ft-tri">…</span>
+        </span>
+      </div>
+      <div className="ft-plan-sub">
+        Concatenating AST nodes pairs suffixes with prefixes to recover seam trigrams like <code>e_r</code> and <code>e_w</code>.
+      </div>
+    </div>
+
+    <div className="ft-plan-row">
+      <div className="ft-plan-pat">a.b &nbsp;/&nbsp; \w+</div>
+      <div className="ft-plan-arrow">→</div>
+      <div className="ft-plan-expr">
+        <span className="distill-hint">no fixed 3-char run → every chunk is a candidate</span>
+      </div>
+    </div>
+  </div>
+);
+
+/* ---------- Figure 3: Clean 1-click Top-K early stop (8 files) ---------- */
+
+const K = 3;
+const SCALE = 50000;
+const TOPK_DOCS = [
+  { path: 'src/http/router.c', prior: 30000, N: false, T: true, count: 2 },
+  { path: 'src/http/parse_request.c', prior: 29000, N: true, T: true, count: 6 },
+  { path: 'src/http/server.c', prior: 28000, N: false, T: true, count: 1 },
+  { path: 'src/core/conn.c', prior: 26500, N: false, T: false, count: 1 },
+  { path: 'src/http/parse_request.h', prior: 24000, N: true, T: true, count: 2 },
+  { path: 'src/api/handlers.c', prior: 20000, N: false, T: true, count: 4 },
+  { path: 'src/legacy/old_parse.c', prior: 17500, N: false, T: false, count: 2 },
+  { path: 'src/misc/notes.c', prior: 11000, N: false, T: false, count: 1 },
 ];
 
-const Blob: React.FC<{ id: string; refs: Record<string, number>; fresh?: boolean }> = ({ id, refs, fresh }) => {
-  const rc = refs[id] ?? 0;
-  return (
-    <span className={`ferret-blob${rc === 0 ? ' dead' : ''}${fresh ? ' fresh' : ''}`} style={{ background: BLOB_COLOR[id] }}>
-      {id}<span className="rc" title="references">{rc}</span>
-    </span>
-  );
+const countBoost = (c: number) => Math.min(4096, 1024 * (1 + Math.floor(Math.log2(c))));
+const docScore = (d: typeof TOPK_DOCS[number]) => d.prior + (d.N ? 8192 : 0) + (d.T ? 8192 : 0) + countBoost(d.count);
+const docCeiling = (d: typeof TOPK_DOCS[number], mode: number) => {
+  if (mode === 0) return 20480;
+  if (mode === 1) return d.N ? 20480 : 12288;
+  return (d.N ? 8192 : 0) + (d.T ? 8192 : 0) + 4096;
 };
 
-export const WorktreeFigure: React.FC = () => {
-  const [step, setStep] = useState(0);
-  const st = STEPS[step];
-  const refs: Record<string, number> = {};
-  st.views.forEach(view => new Set(Object.values(view)).forEach(b => { refs[b] = (refs[b] ?? 0) + 1; }));
-  const stored = st.segs.flat().length + st.mem.length;
-  const dead = [...st.segs.flat(), ...st.mem].filter(b => !refs[b]).length;
+function solveTopK(mode: number) {
+  const heap: { s: number; i: number }[] = [];
+  const states: ('verified' | 'counted' | 'skipped')[] = new Array(TOPK_DOCS.length).fill('skipped');
+  let stopAt = TOPK_DOCS.length;
+
+  for (let i = 0; i < TOPK_DOCS.length; i++) {
+    const worst = heap.length >= K ? Math.min(...heap.map(h => h.s)) : null;
+    if (worst !== null) {
+      const bestRemaining = Math.max(...TOPK_DOCS.slice(i).map(d => d.prior + docCeiling(d, mode)));
+      if (bestRemaining < worst) {
+        stopAt = i;
+        break;
+      }
+      if (TOPK_DOCS[i].prior + docCeiling(TOPK_DOCS[i], mode) < worst) {
+        states[i] = 'counted';
+        continue;
+      }
+    }
+    const s = docScore(TOPK_DOCS[i]);
+    states[i] = 'verified';
+    heap.push({ s, i });
+    heap.sort((a, b) => b.s - a.s);
+    if (heap.length > K) heap.pop();
+  }
+
+  return {
+    states,
+    stopAt,
+    top: new Set(heap.map(h => h.i)),
+    worst: Math.min(...heap.map(h => h.s)),
+    verifiedCount: states.filter(s => s === 'verified').length,
+    skippedCount: states.filter(s => s === 'skipped').length,
+  };
+}
+
+const BOUND_MODES = ['Basic bound', '+ Name-aware', '+ Code-token'];
+
+export const TopKFigure: React.FC = () => {
+  const [mode, setMode] = useState(2);
+  const run = solveTopK(mode);
+  const pct = (v: number) => `${(100 * Math.min(v, SCALE) / SCALE).toFixed(1)}%`;
+
   return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        <button type="button" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</button>
-        <button type="button" disabled={step === STEPS.length - 1} onClick={() => setStep(step + 1)}>Next</button>
-        {STEPS.map((_, i) => (
-          <button key={i} type="button" className="mono" aria-pressed={i === step} aria-label={`Step ${i + 1}`} onClick={() => setStep(i)}>{i + 1}</button>
+    <div className="distill-widget ferret-fig">
+      <div className="distill-controls">
+        <span className="distill-hint">Ceiling tightness</span>
+        {BOUND_MODES.map((label, m) => (
+          <button key={label} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}>
+            {label}
+          </button>
         ))}
       </div>
-      <div className="ferret-step-text" aria-live="polite">
-        <strong>{step + 1} / {STEPS.length} · {st.title}</strong>
-        {st.text}
-      </div>
-      <div className="ferret-wt">
-        <div className="ferret-panel">
-          <h4><span>Index</span><span>{stored} blobs</span></h4>
-          {st.segs.map((seg, i) => (
-            <div key={i} className="ferret-seg">
-              <div className="ferret-seg-name">segment {i + 1}{st.segs.length === 1 && step === STEPS.length - 1 ? ' (merged)' : ''}</div>
-              <div className="ferret-blobs">{seg.map(b => <Blob key={b} id={b} refs={refs} fresh={st.fresh.includes(b)} />)}</div>
-            </div>
-          ))}
-          <div className="ferret-seg mem">
-            <div className="ferret-seg-name">in-memory table</div>
-            <div className="ferret-blobs">
-              {st.mem.length ? st.mem.map(b => <Blob key={b} id={b} refs={refs} fresh={st.fresh.includes(b)} />) : <span className="hint">empty</span>}
-            </div>
-          </div>
-          <div className="ferret-meter">
-            Stored: {stored} blobs for 3 worktrees × 4 files{dead ? `, ${dead} waiting out the grace period` : ''}. Keyed by path: 12.
-            <div className="bar"><span style={{ width: `${(100 * stored) / 12}%` }} /></div>
-          </div>
-        </div>
-        <div className="ferret-views">
-          {st.views.map((view, w) => (
-            <div key={w} className="ferret-panel">
-              <h4><span>Agent {w + 1}</span><span>view</span></h4>
-              {PATHS.map(p => (
-                <div key={p} className={`ferret-wt-row${st.changed.some(([cw, cp]) => cw === w && cp === p) ? ' changed' : ''}`}>
-                  <span>{p}</span><Blob id={view[p]} refs={refs} />
+
+      <div className="ft-topk-rows">
+        {TOPK_DOCS.map((d, i) => {
+          const st = run.states[i];
+          const isTop = run.top.has(i);
+          const ceil = docCeiling(d, mode);
+          return (
+            <React.Fragment key={d.path}>
+              {i === run.stopAt && (
+                <div className="ft-stop-rule">
+                  exact stop · remaining files cannot beat {run.worst.toLocaleString('en-US')}
                 </div>
-              ))}
-            </div>
-          ))}
-        </div>
+              )}
+              <div className={`ft-topk-row${isTop ? ' top3' : ''}${st === 'skipped' ? ' skipped' : ''}`}>
+                <div className="ft-topk-lbl" title={d.path}>{d.path}</div>
+                <div className="ft-topk-track">
+                  <div className="ft-prior" style={{ width: pct(d.prior) }} />
+                  <div
+                    className="ft-ceil"
+                    style={{ left: pct(d.prior), width: `${(100 * Math.min(ceil, SCALE - d.prior) / SCALE).toFixed(1)}%` }}
+                  />
+                  {st === 'verified' && <div className="ft-dot" style={{ left: pct(docScore(d)) }} />}
+                  <div className="ft-cut" style={{ left: pct(run.worst) }} />
+                </div>
+                <div className={`ft-st ${isTop ? 'top' : st === 'verified' ? 'ver' : st === 'counted' ? 'cnt' : 'skp'}`}>
+                  {isTop ? 'top 3' : st === 'verified' ? 'verified' : st === 'counted' ? 'counted' : 'never read'}
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
       </div>
+
+      <div className="ft-legend">
+        <span><i style={{ background: 'var(--series-mute)' }} />static prior</span>
+        <span><i style={{ background: 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--series-1) 35%, transparent) 0 3px, transparent 3px 6px)' }} />max possible boost</span>
+        <span><i style={{ background: 'var(--series-3)', borderRadius: '50%', width: 9, height: 9 }} />top 3 winner</span>
+        <span><i style={{ borderTop: '2px dashed var(--series-2)', height: 0 }} />3rd-place cutoff</span>
+      </div>
+
+      <p className="distill-readout" aria-live="polite">
+        <strong>{BOUND_MODES[mode]}:</strong> verifies <strong>{run.verifiedCount}</strong> of {TOPK_DOCS.length} files
+        and skips <strong>{run.skippedCount}</strong> completely—producing the exact same top 3 every time.
+      </p>
     </div>
   );
 };
 
-/* ---------- Figure 5: read-your-writes ---------- */
+/* ---------- Figure 4: Clean 1-glance SVG for shared blob-ID worktrees ---------- */
 
-type Lane = 'agent' | 'fsevents' | 'ferret';
-const LANE: Record<Lane, string> = { agent: 'Agent', fsevents: 'FSEvents', ferret: 'Ferret' };
-const TIMELINES: { rows: [number, Lane, string, ('bad' | 'good')?][]; outcome: React.ReactNode }[] = [
-  {
-    rows: [
-      [0.0, 'agent', 'Saves the renamed function in src/parse.c.'],
-      [0.4, 'agent', 'Searches for parse_req to find the callers it missed.'],
-      [0.4, 'ferret', 'Searches at once. The index still holds the old src/parse.c.'],
-      [0.9, 'ferret', 'Answers that src/parse.c still calls parse_req.', 'bad'],
-      [11.2, 'fsevents', 'The notice for src/parse.c arrives. Ferret rereads the file, too late for this search.'],
-    ],
-    outcome: <><span className="bad">Stale.</span> The agent is told to fix a file it has already fixed, and has no way to know the answer is wrong.</>,
-  },
-  {
-    rows: [
-      [0.0, 'agent', 'Saves the renamed function in src/parse.c.'],
-      [0.4, 'agent', 'Searches for parse_req to find the callers it missed.'],
-      [0.4, 'ferret', 'Writes its cookie file and waits for the cookie’s notice.'],
-      [11.2, 'fsevents', 'The notice for src/parse.c arrives. Ferret rereads the file and indexes the new blob.'],
-      [11.6, 'fsevents', 'The cookie’s notice arrives. Every write before it is in.'],
-      [12.1, 'ferret', 'Searches. src/parse.c no longer matches, and the answer lists only the callers still to fix.', 'good'],
-    ],
-    outcome: <><span className="good">Fresh.</span> The answer includes the agent’s own edit, about 12 ms after the search was asked.</>,
-  },
-];
+export const WorktreeFigure: React.FC = () => (
+  <svg viewBox="0 0 640 218" role="img" aria-label="Three agent worktrees sharing one content-addressed blob index">
+    <defs>
+      <marker id="ft-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+        <path d="M0 0L10 5L0 10z" fill="var(--color-text-muted)" />
+      </marker>
+      <marker id="ft-arr-acc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+        <path d="M0 0L10 5L0 10z" fill="var(--series-2)" />
+      </marker>
+    </defs>
 
-export const BarrierFigure: React.FC = () => {
-  const [k, setK] = useState(1);
-  const timeline = TIMELINES[k];
-  return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        <button type="button" aria-pressed={k === 0} onClick={() => setK(0)}>Without the cookie</button>
-        <button type="button" aria-pressed={k === 1} onClick={() => setK(1)}>With the cookie</button>
-      </div>
-      <ol className="ferret-tl">
-        {timeline.rows.map(([t, lane, what, mark], i) => (
-          <li key={`${k}-${i}`} className={mark}>
-            <span className="t">{t.toFixed(1)} ms</span>
-            <span className={`lane ${lane}`}>{LANE[lane]}</span>
-            <span className="what">{what}</span>
-          </li>
-        ))}
+    {/* Worktree views on left */}
+    <text x={10} y={14} fontFamily="var(--font-sans)" fontSize="10.5" fontWeight="650" fill="var(--color-text-muted)" letterSpacing="0.08em">
+      WORKTREE VIEWS (PATH → BLOB ID)
+    </text>
+
+    {[
+      { y: 26, title: 'Agent 1 (main)', parse: 'a1f', server: '3c9', edited: false },
+      { y: 90, title: 'Agent 2 (edited parse.c)', parse: '9d4', server: '3c9', edited: true },
+      { y: 154, title: 'Agent 3 (main)', parse: 'a1f', server: '3c9', edited: false },
+    ].map(w => (
+      <g key={w.title}>
+        <rect
+          x={10} y={w.y} width={226} height={54} rx="5"
+          fill="var(--color-bg)"
+          stroke={w.edited ? 'var(--series-2)' : 'var(--color-border)'}
+          strokeWidth="1.2"
+        />
+        <text x={20} y={w.y + 18} fontFamily="var(--font-sans)" fontSize="11.5" fontWeight="600" fill="var(--color-text)">
+          {w.title}
+        </text>
+        <text x={20} y={w.y + 34} fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text-subtle)">
+          parse.c → <tspan fill={w.edited ? 'var(--series-2)' : 'var(--series-1)'} fontWeight="600">{w.parse}</tspan>
+        </text>
+        <text x={20} y={w.y + 47} fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text-subtle)">
+          server.c → <tspan fill="var(--series-3)" fontWeight="600">{w.server}</tspan>
+        </text>
+      </g>
+    ))}
+
+    {/* Shared index on right */}
+    <text x={350} y={14} fontFamily="var(--font-sans)" fontSize="10.5" fontWeight="650" fill="var(--color-text-muted)" letterSpacing="0.08em">
+      ONE SHARED INDEX (KEYED BY BLOB ID)
+    </text>
+
+    {/* Disk segment */}
+    <rect x={346} y={26} width={286} height={86} rx="6" fill="var(--color-bg)" stroke="var(--color-border)" strokeWidth="1.2" />
+    <text x={360} y={45} fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text-muted)">
+      immutable disk segment (shared)
+    </text>
+    <rect x={360} y={56} width={126} height={24} rx="4" fill="color-mix(in srgb, var(--series-1) 16%, transparent)" stroke="var(--series-1)" />
+    <text x={423} y={72} textAnchor="middle" fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text)">blob a1f · 2 refs</text>
+    <rect x={494} y={56} width={126} height={24} rx="4" fill="color-mix(in srgb, var(--series-3) 16%, transparent)" stroke="var(--series-3)" />
+    <text x={557} y={72} textAnchor="middle" fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text)">blob 3c9 · 3 refs</text>
+    <text x={360} y={102} fontFamily="var(--font-sans)" fontSize="11" fill="var(--color-text-muted)">
+      Equal bytes stored once across every checkout.
+    </text>
+
+    {/* Memtable */}
+    <rect x={346} y={126} width={286} height={82} rx="6" fill="var(--color-bg)" stroke="var(--series-2)" strokeWidth="1.2" strokeDasharray="4 3" />
+    <text x={360} y={145} fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--series-2)">
+      in-memory table (live edits)
+    </text>
+    <rect x={360} y={156} width={126} height={24} rx="4" fill="color-mix(in srgb, var(--series-2) 16%, transparent)" stroke="var(--series-2)" />
+    <text x={423} y={172} textAnchor="middle" fontFamily="var(--font-mono)" fontSize="10.5" fill="var(--color-text)">blob 9d4 · 1 ref</text>
+    <text x={360} y={198} fontFamily="var(--font-sans)" fontSize="11" fill="var(--color-text-muted)">
+      1 edit appends 1 blob (~3 µs view update).
+    </text>
+
+    {/* Connecting arrows */}
+    <path d="M 236 53 C 290 53, 298 68, 342 68" fill="none" stroke="var(--color-text-muted)" strokeWidth="1.2" markerEnd="url(#ft-arr)" />
+    <path d="M 236 181 C 294 181, 300 82, 342 78" fill="none" stroke="var(--color-text-muted)" strokeWidth="1.2" markerEnd="url(#ft-arr)" />
+    <path d="M 236 117 C 286 117, 296 168, 342 168" fill="none" stroke="var(--series-2)" strokeWidth="1.8" markerEnd="url(#ft-arr-acc)" />
+  </svg>
+);
+
+/* ---------- Figure 5: Side-by-side read-your-writes cookie barrier ---------- */
+
+export const BarrierFigure: React.FC = () => (
+  <div className="ferret-fig ft-barrier-grid" role="img" aria-label="Comparison of search freshness without vs with the FSEvents cookie barrier">
+    <div className="ft-tl-card bad">
+      <div className="ft-tl-title">Without cookie → stale reply</div>
+      <ol>
+        <li><span className="ft-tl-t">0.0 ms</span><span>Agent renames <code>parse_req</code> in <code>parse.c</code>.</span></li>
+        <li><span className="ft-tl-t">0.4 ms</span><span>Agent searches for remaining callers.</span></li>
+        <li><span className="ft-tl-t">0.9 ms</span><span className="bad-txt">Index hasn’t heard from macOS yet—reports <code>parse.c</code> as still broken.</span></li>
+        <li><span className="ft-tl-t">11.2 ms</span><span>FSEvents notice arrives too late.</span></li>
       </ol>
-      <p className="ferret-outcome" aria-live="polite">{timeline.outcome}</p>
     </div>
-  );
-};
 
-/* ---------- Figure 6: the output-format experiment ---------- */
+    <div className="ft-tl-card good">
+      <div className="ft-tl-title">With cookie → guaranteed fresh</div>
+      <ol>
+        <li><span className="ft-tl-t">0.0 ms</span><span>Agent renames <code>parse_req</code> in <code>parse.c</code>.</span></li>
+        <li><span className="ft-tl-t">0.4 ms</span><span>Search writes a cookie file and waits.</span></li>
+        <li><span className="ft-tl-t">11.2 ms</span><span><code>parse.c</code> notice arrives; new blob indexed.</span></li>
+        <li><span className="ft-tl-t">11.6 ms</span><span>Cookie notice arrives—all prior edits are in.</span></li>
+        <li><span className="ft-tl-t">12.1 ms</span><span className="good-txt">Search returns only real remaining callers.</span></li>
+      </ol>
+    </div>
+  </div>
+);
+
+/* ---------- Figure 6: Output-format experiment (real CIs) ---------- */
 
 interface CiRow { label: string; v: number; lo: number; hi: number; color?: string }
 
@@ -584,7 +509,7 @@ export const ExperimentFigure: React.FC = () => (
   <div className="ferret-charts two">
     <CiChart
       title="Success by arm"
-      sub="All files of the fix in the first five answers, 95% CI"
+      sub="All files of the fix in top 5 answers (95% CI)"
       rows={[
         { label: 'A0 no tools', v: 45.0, lo: 36.4, hi: 53.3, color: 'var(--series-mute)' },
         { label: 'A1 raw', v: 66.4, lo: 58.3, hi: 74.2 },
@@ -597,14 +522,14 @@ export const ExperimentFigure: React.FC = () => (
     />
     <CiChart
       title="Change in total tokens"
-      sub="Each arm against the one before it, 95% CI"
+      sub="Each arm vs. previous (95% CI)"
       rows={[
         { label: 'A2 − A1', v: -0.4, lo: -6.6, hi: 6.6, color: 'var(--series-mute)' },
         { label: 'A3 − A2', v: 6.0, lo: -0.8, hi: 13.3, color: 'var(--series-mute)' },
         { label: 'A4 − A3', v: -8.4, lo: -14.2, hi: -2.1, color: 'var(--series-2)' },
       ]}
       min={-20} max={20} ticks={[-20, -10, 0, 10, 20]} zero
-      band={{ at: -16, label: '−16%: the effect the run was sized for' }}
+      band={{ at: -16, label: '−16% powered target' }}
       tick={t => `${t > 0 ? '+' : ''}${t}%`} value={signedPct}
     />
   </div>
@@ -614,9 +539,6 @@ export const ExperimentFigure: React.FC = () => (
 
 interface RatioCi { v: number; lo: number; hi: number; dots: number[] }
 interface TeamRow { setting: 'team' | 'solo'; label: string; n: number; search: RatioCi; wall: RatioCi; tokens: RatioCi }
-
-// Generated from the M6 run by m6_fig.py: per-task F/R ratios, and the ratio of
-// geometric means with its paired bootstrap 95% interval (search time as 1 + s).
 const M6: TeamRow[] = M6_DATA as TeamRow[];
 
 const RatioStrip: React.FC<{ title: string; sub: string; k: 'search' | 'wall'; min: number; max: number; ticks: number[] }> = ({
@@ -685,8 +607,8 @@ const RatioStrip: React.FC<{ title: string; sub: string; k: 'search' | 'wall'; m
 export const TeamFigure: React.FC = () => (
   <div>
     <div className="ferret-charts two">
-      <RatioStrip title="Time spent waiting for search" sub="Ferret against ripgrep, F / R per task, log scale" k="search" min={0.004} max={4} ticks={[0.01, 0.1, 1]} />
-      <RatioStrip title="Episode wall time" sub="Ferret against ripgrep, F / R per task, log scale" k="wall" min={0.25} max={4} ticks={[0.25, 0.5, 1, 2, 4]} />
+      <RatioStrip title="Time spent waiting for search" sub="Ferret / ripgrep per task, log scale" k="search" min={0.004} max={4} ticks={[0.01, 0.1, 1]} />
+      <RatioStrip title="Episode wall time" sub="Ferret / ripgrep per task, log scale" k="wall" min={0.25} max={4} ticks={[0.25, 0.5, 1, 2, 4]} />
     </div>
     <div className="chart-legend">
       <span><i style={{ background: 'var(--series-mute)' }} />one task</span>
@@ -695,106 +617,60 @@ export const TeamFigure: React.FC = () => (
   </div>
 );
 
-/* ---------- Figure 8: when an index pays for itself ---------- */
-
-const CALC_PRESETS = {
-  linux: { B: 30, rg: 2.2, idx: 16, W: 1, searches: 8.4, name: 'Linux' },
-  chromium: { B: 117, rg: 10.0, idx: 10, W: 1, searches: 11.9, name: 'Chromium' },
-};
-type PresetKey = keyof typeof CALC_PRESETS;
-const rgFromSlider = (v: number) => +(0.1 * Math.pow(150, v / 100)).toFixed(2);
-const sliderFromRg = (s: number) => Math.round((100 * Math.log(s / 0.1)) / Math.log(150));
-const niceStep = (raw: number) => {
-  const unit = Math.pow(10, Math.floor(Math.log10(raw)));
-  return ([1, 2, 2.5, 5, 10].find(m => m * unit >= raw) ?? 10) * unit;
-};
-const breakEven = (B: number, rg: number, idx: number, W: number) => {
-  const save = W * (rg - idx / 1000);
-  return save > 0 ? B / save : Infinity;
-};
+/* ---------- Figure 8: Clean static break-even curve (Linux & Chromium) ---------- */
 
 export const BreakEvenFigure: React.FC = () => {
-  const [preset, setPreset] = useState<PresetKey>('chromium');
-  const [B, setB] = useState(CALC_PRESETS.chromium.B);
-  const [rg, setRg] = useState(CALC_PRESETS.chromium.rg);
-  const [idx, setIdx] = useState(CALC_PRESETS.chromium.idx);
-  const [W, setW] = useState(CALC_PRESETS.chromium.W);
   const { ref, width } = usePlotWidth();
-  const P = CALC_PRESETS[preset];
-  const Q = breakEven(B, rg, idx, W);
-  const choose = (key: PresetKey) => {
-    const p = CALC_PRESETS[key];
-    setPreset(key); setB(p.B); setRg(p.rg); setIdx(p.idx); setW(p.W);
-  };
-  const qs = Array.from({ length: 10 }, (_, k) => breakEven(B, rg, idx, k + 1));
-  const finite = qs.filter(Number.isFinite);
-  const step = niceStep(Math.max(P.searches * 1.3, ...finite.map(v => v * 1.1), 1) / 3);
-  const maxQ = step * Math.ceil(Math.max(P.searches * 1.3, ...finite, 1) / step);
-  const yTicks = Array.from({ length: Math.round(maxQ / step) + 1 }, (_, k) => k * step);
-  const h = 170;
-  const left = 40;
-  const right = 12;
-  const top = 12;
-  const bottom = 28;
-  const px = (w: number) => left + ((w - 1) / 9) * (width - left - right);
-  const py = (v: number) => top + (1 - Math.min(v, maxQ) / maxQ) * (h - top - bottom);
-  const shortNum = (v: number) => (v < 10 ? v.toFixed(1) : fmt(Math.round(v)));
+  const ws = [1, 2, 3, 4, 5, 6, 7, 8];
+  const linux = ws.map(w => 30.0 / (w * (2.2 - 0.016)));
+  const chromium = ws.map(w => 117.0 / (w * (10.0 - 0.01)));
+  const maxQ = 16;
+  const h = 215;
+  const left = 44;
+  const right = 68;
+  const top = 16;
+  const bottom = 36;
+  const px = (w: number) => left + ((w - 1) / 7) * (width - left - right);
+  const py = (v: number) => top + (1 - v / maxQ) * (h - top - bottom);
+
   return (
-    <div className="ferret-fig">
-      <div className="ferret-controls">
-        <span className="hint">Preset</span>
-        {(Object.keys(CALC_PRESETS) as PresetKey[]).map(key => (
-          <button key={key} type="button" aria-pressed={preset === key} onClick={() => choose(key)}>{CALC_PRESETS[key].name}, full-tree scan</button>
-        ))}
+    <div className="chart">
+      <div className="chart-title">Searches needed to pay back index build time</div>
+      <div className="chart-sub">Sharing one index across W concurrent worktrees divides break-even by W</div>
+      <div className="chart-legend">
+        <span><i style={{ background: 'var(--series-1)' }} />Linux (30 s build · 2.2 s vs. 16 ms)</span>
+        <span><i style={{ background: 'var(--series-2)' }} />Chromium (117 s build · ~10 s vs. ~10 ms)</span>
       </div>
-      <div className="ferret-calc">
-        <div>
-          <div className="ferret-slider">
-            <label htmlFor="ferret-b">Build time B</label><output htmlFor="ferret-b">{B} s</output>
-            <input id="ferret-b" type="range" min={5} max={150} step={1} value={B} onChange={e => setB(+e.target.value)} />
-          </div>
-          <div className="ferret-slider">
-            <label htmlFor="ferret-rg">ripgrep per search</label><output htmlFor="ferret-rg">{rg < 1 ? `${Math.round(rg * 1000)} ms` : `${rg.toFixed(1)} s`}</output>
-            <input id="ferret-rg" type="range" min={0} max={100} step={1} value={sliderFromRg(rg)} onChange={e => setRg(rgFromSlider(+e.target.value))} />
-          </div>
-          <div className="ferret-slider">
-            <label htmlFor="ferret-idx">Index per search</label><output htmlFor="ferret-idx">{idx} ms</output>
-            <input id="ferret-idx" type="range" min={1} max={200} step={1} value={idx} onChange={e => setIdx(+e.target.value)} />
-          </div>
-          <div className="ferret-slider">
-            <label htmlFor="ferret-w">Worktrees sharing the index W</label><output htmlFor="ferret-w">{W}</output>
-            <input id="ferret-w" type="range" min={1} max={10} step={1} value={W} onChange={e => setW(+e.target.value)} />
-          </div>
-        </div>
-        <div>
-          <div className="hint">Break-even</div>
-          <div className="ferret-big">{Number.isFinite(Q) ? `${shortNum(Q)} searches` : 'never'}</div>
-          <p className="ferret-readout">
-            {Number.isFinite(Q)
-              ? `Agents in the experiment ran about ${P.searches} searches per task on ${P.name}. At these numbers the build ${Q <= P.searches ? 'is paid back within one task.' : `takes about ${(Q / P.searches).toFixed(1)} tasks to pay back.`}`
-              : 'The index is not faster than ripgrep at these numbers, so it never pays back.'}
-          </p>
-          <div ref={ref} className="chart-plot">
-            <svg viewBox={`0 0 ${width} ${h}`} role="img" aria-label="Break-even searches against the number of worktrees sharing the index">
-              {yTicks.map(v => (
-                <g key={v}>
-                  <line x1={left} x2={width - right} y1={py(v)} y2={py(v)} stroke="var(--series-grid)" strokeDasharray="2 3" />
-                  <text className="chart-axis" x={left - 6} y={py(v) + 4} textAnchor="end">{Number.isInteger(v) ? fmt(v) : v.toFixed(1)}</text>
-                </g>
-              ))}
-              {qs.map((_, k) => <text key={k} className="chart-axis" x={px(k + 1)} y={h - 8} textAnchor="middle">{k + 1}</text>)}
-              <line x1={left} x2={width - right} y1={py(P.searches)} y2={py(P.searches)} stroke="var(--series-4)" strokeWidth="1.5" strokeDasharray="4 3" />
-              <text className="chart-axis" x={width - right} y={py(P.searches) - 6} textAnchor="end">searches per task</text>
-              {finite.length === qs.length && (
-                <>
-                  <polyline points={qs.map((v, k) => `${px(k + 1)},${py(v)}`).join(' ')} fill="none" stroke="var(--series-2)" strokeWidth="2" />
-                  {qs.map((v, k) => <circle key={k} cx={px(k + 1)} cy={py(v)} r={k + 1 === W ? 4.5 : 2.5} fill="var(--series-2)" />)}
-                </>
-              )}
-            </svg>
-          </div>
-          <div className="hint">Break-even searches (y) against worktrees sharing the index (x)</div>
-        </div>
+      <div ref={ref} className="chart-plot">
+        <svg viewBox={`0 0 ${width} ${h}`} role="img" aria-label="Break-even searches against worktrees sharing the index for Linux and Chromium">
+          {[0, 4, 8, 12, 16].map(t => (
+            <g key={t}>
+              <line x1={left} x2={width - right} y1={py(t)} y2={py(t)} stroke="var(--series-grid)" strokeDasharray="2 3" />
+              <text className="chart-axis" x={left - 8} y={py(t) + 3.5} textAnchor="end">{t}</text>
+            </g>
+          ))}
+          {ws.map(w => (
+            <text key={w} className="chart-axis" x={px(w)} y={h - 16} textAnchor="middle">{w}</text>
+          ))}
+          <text className="chart-axis chart-axis-title" x={left + (width - left - right) / 2} y={h - 1} textAnchor="middle">
+            worktrees sharing one index (W)
+          </text>
+
+          {/* ~10 searches per task reference band */}
+          <line x1={left} x2={width - right} y1={py(10)} y2={py(10)} stroke="var(--series-4)" strokeWidth="1.5" strokeDasharray="4 3" />
+          <text className="chart-axis" x={width - right + 6} y={py(10) + 3.5} style={{ fill: 'var(--series-4)' }}>~10 / task</text>
+
+          <polyline points={linux.map((v, i) => `${px(ws[i])},${py(v)}`).join(' ')} fill="none" stroke="var(--series-1)" strokeWidth="2.2" />
+          <polyline points={chromium.map((v, i) => `${px(ws[i])},${py(v)}`).join(' ')} fill="none" stroke="var(--series-2)" strokeWidth="2.2" />
+          {ws.map((w, i) => (
+            <g key={w}>
+              <circle cx={px(w)} cy={py(linux[i])} r="3.5" fill="var(--series-1)" />
+              <circle cx={px(w)} cy={py(chromium[i])} r="3.5" fill="var(--series-2)" />
+            </g>
+          ))}
+          <text className="chart-value" x={px(8) + 8} y={py(linux[7]) + 4}>{linux[7].toFixed(1)}</text>
+          <text className="chart-value" x={px(8) + 8} y={py(chromium[7]) + 13}>{chromium[7].toFixed(1)}</text>
+        </svg>
       </div>
     </div>
   );

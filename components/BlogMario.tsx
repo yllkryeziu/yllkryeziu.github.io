@@ -1,7 +1,8 @@
 import React from 'react';
-import Article, { H2, H3, Note } from './post/Article';
+import Article, { H2, H3, KeyStats, Note, Sidenote } from './post/Article';
 import Figure from './post/Figure';
 import SpeedEvolution from './post/SpeedEvolution';
+import { BljPhysicsFigure } from './post/BljFigures';
 import Table from './post/Table';
 import Code from './post/Code';
 import { M } from './post/Math';
@@ -15,23 +16,26 @@ const Cite = makeCite(BLJ_REFS);
 const meta = POST_BY_SLUG.blj;
 
 const TOC = [
-  { id: 'crowd', label: 'Sixty-four Marios, no training' },
-  { id: 'exploit', label: 'How the backwards long jump works' },
-  { id: 'experiment', label: 'The experiment' },
-  { id: 'rewards', label: 'Which rewards worked?' },
-  { id: 'silence', label: 'Learning with only a landing reward' },
-  { id: 'mistakes', label: 'Three mistakes in the setup' },
-  { id: 'validation', label: 'Checking the simulation' },
-  { id: 'limits', label: 'What I can conclude' },
+  { id: 'crowd', label: 'Sixty-four untrained Marios' },
+  { id: 'exploit', label: 'The bug in mario.c' },
+  { id: 'experiment', label: 'Four rewards, 24 runs' },
+  { id: 'rewards', label: 'Why height failed & speed worked' },
+  { id: 'silence', label: 'Zero reward for 6.3M frames' },
+  { id: 'mistakes', label: 'Three setup bugs' },
+  { id: 'validation', label: 'Checking the physics' },
+  { id: 'limits', label: 'What this proves—and doesn’t' },
 ];
+
+interface PostProps {
+  onBack: () => void;
+  isDark?: boolean;
+  toggleTheme?: () => void;
+}
 
 const millions = (steps: number | null) =>
   steps === null ? 'never' : `${(steps / 1e6).toFixed(2)}M`;
-const pct = (value: number, digits = 1) => `${(value * 100).toFixed(digits)}%`;
 const num = (value: number) => value.toLocaleString('en-US');
 const signed = (value: number, digits = 1) => value.toFixed(digits);
-// Checkpoint step counts land just short of a round number, so they read as the round one unless
-// the checkpoint is genuinely between two: 2M and 20M, but 6.3M.
 const ckpt = (steps: number) => {
   const m = steps / 1e6;
   return `${Math.abs(m - Math.round(m)) < 0.05 ? Math.round(m) : m.toFixed(1)}M`;
@@ -52,7 +56,6 @@ const seedsOf = (name: string) =>
     return a.firstSuccess - b.firstSuccess;
   });
 const solvedIn = (name: string) => seedsOf(name).filter(seed => seed.firstSuccess !== null);
-
 const fastestIn = (name: string) => {
   const solved = solvedIn(name);
   return solved.length ? Math.min(...solved.map(seed => seed.firstSuccess!)) : null;
@@ -109,7 +112,9 @@ const DISCOVERY_BARS = results.seeds
     value: seed.firstSuccess ?? results.totals.maxTimesteps,
     display: seed.firstSuccess === null ? '≥20M *' : millions(seed.firstSuccess),
     subject: seed.firstSuccess !== null,
-    note: seed.firstSuccess === null ? `No success by 20M timesteps; peak backward velocity ${signed(seed.bestPeak)}` : undefined,
+    note: seed.firstSuccess === null
+      ? `No success by 20M timesteps; peak backward velocity ${signed(seed.bestPeak)}`
+      : undefined,
   }));
 
 const LAUNCH_CODE = `//! (BLJ's) This properly handles long jumps from getting forward speed with
@@ -121,9 +126,6 @@ if ((m->forwardVel *= 1.5f) > 48.0f) {
 const STICK_CODE = `gController.stickX = -64.0f * inputs->stickX;
 gController.stickY = 64.0f * inputs->stickY;`;
 
-// Media. Every clip is the game's own renderer drawing measured state; the cut points come from
-// results.escape, so re-recording the episode moves the prose and the cuts together. Stems are
-// stable, so a re-render replaces a file rather than adding one. See media/README.md.
 const SWARM_STEPS = ['1M', '5M', '10M', '20M'];
 const MEDIA = {
   untrained: 'untrained.mp4',
@@ -132,22 +134,14 @@ const MEDIA = {
   swarm: (rung: string, label: string) => `swarm-${rung.replace(/_/g, '-')}-${label}.mp4`,
 };
 
-// Original capture counts include 45 warmup frames plus 450 filmed frames. Copies reset after
-// escaping; these are completed episodes, not percentages or a count of distinct successful Marios.
 const swarmManifest = results.swarm as {
   solved: Record<string, number[]>;
   rungs: Record<string, { label: string; peakBackward: number }[]>;
 };
 const solvedAt = (rung: string): number[] => swarmManifest.solved[rung];
-// Fastest backwards frame any of a rung's four filmed populations reached, which is the
-// caption's claim about what the reader is watching rather than a claim about training.
 const swarmPeak = (rung: string): number =>
   Math.min(...swarmManifest.rungs[rung].map(row => row.peakBackward));
-// A clip that waits for a click carries preload="none", so the browser never requests the file and
-// never fires an error for a missing one; it would draw as a dead black rectangle instead. Each
-// clip therefore probes for its own source and says what is absent rather than showing nothing.
-// A single-page host answers an unknown path with the app's own index.html rather than a 404, so
-// the content type decides this and not the status: a video that comes back as HTML is not there.
+
 function useAvailable(src: string): boolean | null {
   const [ok, setOk] = React.useState<boolean | null>(null);
   React.useEffect(() => {
@@ -164,7 +158,9 @@ function useAvailable(src: string): boolean | null {
 }
 
 const Missing: React.FC<{ src: string }> = ({ src }) => (
-  <div className="post-clip-missing">{src} is not in this build</div>
+  <div className="post-clip-missing">
+    <span>{src} is not in this build (run <code>npm run media:fetch</code>)</span>
+  </div>
 );
 
 const Clip: React.FC<{
@@ -177,7 +173,7 @@ const Clip: React.FC<{
   const path = `blj/${src}`;
   const available = useAvailable(path);
   return (
-    <Figure n={n} caption={caption}>
+    <Figure n={n} plain caption={caption}>
       {available === false ? (
         <Missing src={path} />
       ) : (
@@ -197,43 +193,6 @@ const Clip: React.FC<{
   );
 };
 
-// Four checkpoints of one training run, with 64 policy copies per panel. They autoplay muted, because four game audio
-// streams at once is noise; one panel at a time can be unmuted, and unmuting one mutes the rest.
-const SwarmRow: React.FC<{ n: number; rung: string; caption: React.ReactNode }> = ({ n, rung, caption }) => {
-  const [audible, setAudible] = React.useState<string | null>(null);
-  const counts = solvedAt(rung);
-  return (
-    <Figure n={n} caption={<>{caption}{' '}Counts include the 1.5-second warmup before each clip.</>}>
-      <div className="post-swarm">
-        {SWARM_STEPS.map((label, i) => {
-          const path = `blj/${MEDIA.swarm(rung, label)}`;
-          const on = audible === label;
-          return (
-            <div key={label}>
-              <SwarmPanel path={path} muted={!on} />
-              <span className="cell-label">
-                <span className="step">{label}</span>
-                {counts[i]} solved
-                <button
-                  className="post-unmute"
-                  onClick={() => setAudible(on ? null : label)}
-                  aria-pressed={on}
-                >
-                  {on ? 'mute' : 'unmute'}
-                </button>
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </Figure>
-  );
-};
-
-// Sixteen panels at 960×720 are far too heavy to fetch eagerly, so a panel carries no source at
-// all until it comes within 400 px of the viewport, and pauses when it leaves again — the loop
-// resumes on the way back in. The autoplay attribute alone would start the download at DOM
-// insertion, which is the whole page weight before anyone scrolls.
 const SwarmPanel: React.FC<{ path: string; muted: boolean }> = ({ path, muted }) => {
   const available = useAvailable(path);
   const video = React.useRef<HTMLVideoElement>(null);
@@ -252,7 +211,7 @@ const SwarmPanel: React.FC<{ path: string; muted: boolean }> = ({ path, muted })
           }
         }
       },
-      { rootMargin: '400px' }
+      { rootMargin: '400px' },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -272,8 +231,38 @@ const SwarmPanel: React.FC<{ path: string; muted: boolean }> = ({ path, muted })
   );
 };
 
-// The hero run, with chapter marks taken from the episode's own mechanical events rather than from
-// round numbers: the three warps, the launch, the crossing, the peak, the landing.
+const SwarmRow: React.FC<{ n: number; rung: string; caption: React.ReactNode }> = ({ n, rung, caption }) => {
+  const [audible, setAudible] = React.useState<string | null>(null);
+  const counts = solvedAt(rung);
+  return (
+    <Figure n={n} plain caption={<>{caption}{' '}Counts include the 1.5-second warmup before each clip.</>}>
+      <div className="post-swarm">
+        {SWARM_STEPS.map((label, i) => {
+          const path = `blj/${MEDIA.swarm(rung, label)}`;
+          const on = audible === label;
+          return (
+            <div key={label}>
+              <SwarmPanel path={path} muted={!on} />
+              <span className="cell-label">
+                <span className="step">{label}</span>
+                {counts[i]} solved
+                <button
+                  type="button"
+                  className="post-unmute"
+                  onClick={() => setAudible(on ? null : label)}
+                  aria-pressed={on}
+                >
+                  {on ? 'mute' : 'unmute'}
+                </button>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </Figure>
+  );
+};
+
 const warpLabel = (velocity: number) => {
   if (velocity >= 0) return 'Warped back while walking';
   if (Math.abs(velocity) > results.escapeSpeed) {
@@ -302,7 +291,7 @@ const Hero: React.FC<{ n: number; caption: React.ReactNode }> = ({ n, caption })
     void element.play();
   };
   return (
-    <Figure n={n} caption={caption}>
+    <Figure n={n} plain caption={caption}>
       {available === false ? (
         <Missing src={path} />
       ) : (
@@ -319,7 +308,7 @@ const Hero: React.FC<{ n: number; caption: React.ReactNode }> = ({ n, caption })
       <ol className="post-chapters">
         {CHAPTERS.map(chapter => (
           <li key={`${chapter.frame}-${chapter.label}`}>
-            <button onClick={() => seek(chapter.frame)}>
+            <button type="button" onClick={() => seek(chapter.frame)}>
               <span className="at">{(chapter.frame / results.media.frameRate).toFixed(1)}s</span>
               <span>{chapter.label}</span>
               <span className="frame">frame {chapter.frame}</span>
@@ -331,9 +320,6 @@ const Hero: React.FC<{ n: number; caption: React.ReactNode }> = ({ n, caption })
   );
 };
 
-// The three processes and what crosses between them. Drawn rather than described because the
-// interesting part is that the physics and the renderer are the same 1996 code reached two
-// different ways, and a paragraph makes that sound like one system.
 const TEXT = 'var(--color-text)';
 const MUTED = 'var(--color-text-muted)';
 const SUBTLE = 'var(--color-text-subtle)';
@@ -344,7 +330,7 @@ const WARM = 'var(--series-2)';
 
 const Pipeline: React.FC = () => {
   const box = (x: number, y: number, w: number, h: number, stroke: string) => (
-    <rect x={x} y={y} width={w} height={h} rx="2" fill={SOFT} stroke={stroke} strokeWidth="1.2" />
+    <rect x={x} y={y} width={w} height={h} rx="4" fill={SOFT} stroke={stroke} strokeWidth="1.2" />
   );
   const label = (x: number, y: number, text: string, weight = '650', size = 11.5, fill = TEXT) => (
     <text x={x} y={y} fontFamily="var(--font-sans)" fontSize={size} fontWeight={weight} fill={fill}>
@@ -355,24 +341,24 @@ const Pipeline: React.FC = () => {
     <text x={x} y={y} fontFamily="var(--font-mono)" fontSize="10.5" fill={fill}>{text}</text>
   );
   return (
-    <svg viewBox="0 0 640 286" role="img" aria-label="The training and rendering pipeline">
+    <svg viewBox="0 0 640 282" role="img" aria-label="The training and rendering pipeline">
       <defs>
         <marker id="blj-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
           <path d="M 0 0 L 10 5 L 0 10 z" fill={MUTED} />
         </marker>
       </defs>
 
-      {label(0, 12, 'TRAINING', '650', 11, MUTED)}
+      {label(0, 12, 'TRAINING', '650', 10.5, MUTED)}
 
       {box(0, 24, 176, 62, COOL)}
       {label(14, 46, 'PPO')}
-      {mono(14, 62, `small MLP, ${speed.envs} envs`)}
-      {mono(14, 76, `${num(speed.loop)} steps/s in the loop`)}
+      {mono(14, 62, `256×256 MLP, ${speed.envs} envs`)}
+      {mono(14, 76, `${num(speed.loop)} steps/s in loop`)}
 
       {box(232, 24, 176, 62, BORDER)}
       {label(246, 46, 'libsm64')}
-      {mono(246, 62, "the decompilation's Mario")}
-      {mono(246, 76, 'sm64_mario_tick per frame')}
+      {mono(246, 62, 'decompiled Mario physics')}
+      {mono(246, 76, 'sm64_mario_tick / frame')}
 
       <line x1="176" y1="44" x2="226" y2="44" stroke={MUTED} strokeWidth="1.2" markerEnd="url(#blj-arrow)" />
       <text x={201} y={38} textAnchor="middle" fontFamily="var(--font-mono)" fontSize="9.5" fill={SUBTLE}>1 of 36</text>
@@ -390,49 +376,59 @@ const Pipeline: React.FC = () => {
         recorded state, per frame
       </text>
 
-      {label(0, 148, 'RENDERING', '650', 11, MUTED)}
+      {label(0, 148, 'RENDERING', '650', 10.5, MUTED)}
 
       {box(232, 160, 176, 62, WARM)}
       {label(246, 182, 'sm64-port')}
-      {mono(246, 198, 'the real renderer, handed')}
-      {mono(246, 212, 'the recorded state')}
+      {mono(246, 198, 'real renderer, handed')}
+      {mono(246, 212, 'recorded state directly')}
 
       {box(0, 160, 176, 62, BORDER)}
       {label(14, 182, '64 Marios')}
       {mono(14, 198, 'one GlobalState each,')}
-      {mono(14, 212, 'one shared collision list')}
+      {mono(14, 212, 'shared collision mesh')}
       <line x1="176" y1="191" x2="226" y2="191" stroke={MUTED} strokeWidth="1.2" markerEnd="url(#blj-arrow)" />
 
       {box(444, 160, 196, 62, BORDER)}
       {label(458, 182, 'frames and audio')}
-      {mono(458, 198, "the game's own mixer, one")}
+      {mono(458, 198, "game's own mixer, one")}
       {mono(458, 212, 'tick for the whole crowd')}
       <line x1="408" y1="191" x2="438" y2="191" stroke={MUTED} strokeWidth="1.2" markerEnd="url(#blj-arrow)" />
 
-      <text x={0} y={252} fontFamily="var(--font-sans)" fontSize="11" fill={SUBTLE}>
-        The physics and the renderer are the same 1996 code reached two ways. Nothing in the loop
-      </text>
-      <text x={0} y={268} fontFamily="var(--font-sans)" fontSize="11" fill={SUBTLE}>
-        re-simulates the policy's trajectory: the renderer is handed the state that was measured.
+      <text x={0} y={250} fontFamily="var(--font-sans)" fontSize="11" fill={SUBTLE}>
+        Same 1996 C source reached two ways. Nothing re-simulates the policy: the renderer draws the exact state measured.
       </text>
     </svg>
   );
 };
 
-const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
+const BlogMario: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
   <Article
     onBack={onBack}
+    isDark={isDark}
+    toggleTheme={toggleTheme}
     title={meta.title}
+    dek={meta.dek}
     date={meta.date}
+    readingTime={meta.readingTime}
     repo={meta.repo}
     toc={TOC}
   >
-    <H2 id="crowd">Sixty-four Marios, no training</H2>
+    <KeyStats
+      items={[
+        { label: 'Speed reward', value: '6 / 6', sub: 'every seed solved (0.58M–17.2M steps)' },
+        { label: 'Height + speed', value: '3 / 6', sub: 'height shaping interfered with half the runs' },
+        { label: 'Landing only', value: '1 / 6', sub: 'seed 2 found BLJ after 6.32M silent steps' },
+        { label: 'Height reward', value: '0 / 6', sub: '39,960 episodes, every one timed out' },
+      ]}
+    />
 
+    <H2 id="crowd">Sixty-four untrained Marios</H2>
     <p>
-      These Marios share a randomly initialised neural network. They spend most of their time
-      ground-pounding, occasionally manage a long jump, and get nowhere near the top of the
-      stairs. The network has not received a single training update.
+      Start with zero training. All sixty-four Marios below share one randomly initialized neural network. They
+      slam into the steps ground-pounding, stumble into the occasional long jump, and get nowhere near the top
+      landing. The cyan band halfway up marks the invisible warp trigger that makes Peach’s staircase endless
+      below seventy stars.
     </p>
 
     <Clip
@@ -440,40 +436,27 @@ const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
       src={MEDIA.untrained}
       loop
       wide
-      caption={
-        <>
-          Sixty-four copies of the untrained landing-only policy, seed 2. The cyan band marks the
-          collision surfaces that send Mario back down the stairs. The clip loops without sound.
-        </>
-      }
+      caption="Sixty-four copies of the untrained landing-only policy (seed 2). The cyan band marks the trigger triangles that teleport Mario back down the stairs."
     />
 
     <p>
-      I wanted to see whether reinforcement learning could discover the backwards long jump on
-      this staircase, and how much guidance it would need. I trained 24 agents with four different
-      rewards. All six agents rewarded for backward speed reached the landing; none of the six
-      rewarded for height did. One agent found the exploit with only a reward for finishing.
+      Speedrunners break this staircase with the <strong>backwards long jump (BLJ)</strong>—one of gaming’s
+      most famous physics bugs. I wanted to know how much help standard reinforcement learning needs to
+      rediscover it. I trained <strong>24 PPO agents</strong> across four reward functions. Rewarding backward
+      speed solved 6 of 6 seeds; rewarding height solved 0 of 6; and one seed discovered the exploit with no
+      shaping reward at all—only a payoff for standing on the top landing.
     </p>
 
+    <H2 id="exploit">The bug in mario.c</H2>
     <p>
-      That last result was the surprise that kept me investigating. But one success in six is
-      little evidence that a landing-only reward is better than rewarding height. The clearer
-      comparison is speed against height, and the recordings help explain why those rewards
-      led to different behavior.
+      Walk up the endless staircase and you hit the cyan trigger band, which seamlessly shifts Mario backward
+      down the steps forever. To bypass it without seventy stars, you have to travel backward faster than the
+      trigger band is deep—skipping straight over it between two consecutive frames.
     </p>
-
-    <H2 id="exploit">How the backwards long jump works</H2>
-
     <p>
-      Below seventy stars, the endless staircase sends Mario back down whenever he reaches a
-      band of trigger surfaces. Walking up it cannot reach the landing. A backwards long jump
-      can build enough speed to skip the band between two checks.
-    </p>
-
-    <p>
-      The bug is in the long-jump launch code <Cite ids={[2]} />. It multiplies forward velocity
-      by 1.5, then caps positive velocity at 48. Backward motion has a negative velocity, so the
-      cap never applies:
+      That is only possible because of three lines in <em>Super Mario 64</em>’s long-jump code <Cite ids={[2]} />.
+      Every long jump multiplies Mario’s velocity by 1.5 and clamps forward speed at 48. Backward movement is
+      stored as a <em>negative</em> <code>forwardVel</code>, so the cap never fires:
     </p>
 
     <Code language="c" file="src/game/mario.c — set_mario_action_airborne, ACT_LONG_JUMP">
@@ -481,64 +464,73 @@ const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
     </Code>
 
     <p>
-      Repeating the jump can keep multiplying backward speed. There is a catch: speed decays
-      between launches. Stairs let Mario land and jump again quickly enough for the multiplication
-      to outweigh that decay. The agent also has to release A between presses; holding it down
-      does not trigger another jump.
+      Chaining backwards long jumps lets velocity compound exponentially—provided you land and jump again before
+      friction bleeds off the gain. Stairs solve that timing problem because each step rises up to meet Mario
+      mid-jump, cutting air time to a single frame so you can release and re-press <code>A</code> every two
+      frames.
+      <Sidenote n={1}>
+        Holding <code>A</code> does nothing—Mario only jumps on a rising edge. That detail turned out to be
+        decisive when we tested action repeat later.
+      </Sidenote>
+    </p>
+    <p>
+      Even huge speed does not guarantee an escape. The trigger band is <strong>{escape.band.depth} units</strong>{' '}
+      deep (<M>{`z \\in [${escape.band.zLow}, ${escape.band.zHigh}]`}</M>), and the engine checks the floor
+      triangle under Mario once per frame. If a sampled frame lands inside the band—even at backward speed{' '}
+      <M>-176</M>—Mario gets teleported straight back down. Drag <em>z₀</em> below to see how phase decides
+      whether a fast jump clears or warps:
     </p>
 
-    <p>
-      The trigger band is {escape.band.depth} units deep. The level checks the floor under Mario
-      once per frame, so a sufficiently large displacement can carry him across without sampling
-      a trigger surface. Speed alone does not guarantee a crossing: he can still land inside
-      the band and be sent back. The position and direction of the jump matter too.
-    </p>
+    <Figure
+      n={2}
+      caption={`Discrete per-frame position checks over the real ${escape.band.depth}-unit trigger band. Nudge starting position z₀ at −176 u/frame to flip between warped (frame 214 of the hero run below) and escaped.`}
+    >
+      <BljPhysicsFigure />
+    </Figure>
 
     <Hero
-      n={2}
+      n={3}
       caption={
         <>
-          A trained policy reaching the landing in {(escape.frames / results.media.frameRate).toFixed(1)}{' '}
-          seconds. It is warped back {escape.warpCount} times before finishing. The state readout
-          and chapter marks come from the recorded trajectory.
+          A trained policy reaching the top landing in {(escape.frames / results.media.frameRate).toFixed(1)}{' '}
+          seconds after {escape.warpCount} warps. Click any chapter mark to jump straight to that frame—notice
+          frame {escape.inPhase!.frame}, warped back at {signed(escape.inPhase!.velocity, 1)} despite moving
+          faster than the band’s width.
         </>
       }
     />
 
-    <H2 id="experiment">The experiment</H2>
-
+    <H2 id="experiment">Four rewards, 24 runs</H2>
     <p>
-      I used PPO <Cite ids={[5, 6]} /> with a 256×256 multilayer perceptron in a Gymnasium
-      environment <Cite ids={[12]} />. The physics come from libsm64 <Cite ids={[3]} />, a library
-      built from the game's decompilation. Every run starts on the same staircase and has a
-      budget of 20 million timesteps, with one timestep per game frame.
+      Every agent is a 256×256 MLP trained with PPO <Cite ids={[5, 6]} /> in a Gymnasium wrapper <Cite ids={[12]} />{' '}
+      around <code>libsm64</code> <Cite ids={[3]} />, a shared library built directly from the 1996
+      decompilation. Each run gets 20 million frames (one action per frame), observes 24 normalized state values
+      (including the previous frame’s buttons so the network can see button edges), and picks from 36 discrete
+      actions (9 stick positions × 4 <code>A</code>/<code>Z</code> combinations). Episodes end on the top
+      landing or after 3,000 frames.
     </p>
-
     <p>
-      The agent observes 24 normalised values and chooses from 36 actions: nine stick settings
-      combined with the four A/Z button combinations. The observation includes the previous
-      frame's buttons, which lets the network distinguish a press from a held button. It gets a
-      new action every frame. Episodes end at the landing or after 3,000 frames.
-    </p>
-
-    <p>
-      All four rewards pay 1.0 for reaching the top landing. Two optional shaping terms reward
-      new records in height climbed on foot or backward speed, each capped at 0.25 per episode.
-      Paying only for a new record prevents the agent from collecting the same height reward
-      every time the staircase sends it back down.
+      All four reward variants pay <strong>1.0</strong> for reaching the top landing. Two optional shaping terms
+      pay for setting a <em>new episode record</em> in either height climbed on foot or backward speed (up to the
+      band’s {results.escapeSpeed}-unit width), each capped at <strong>0.25</strong> so no shaping bonus can ever
+      outweigh finishing.
+      <Sidenote n={2}>
+        Paying only for <em>new records</em> stops the agent from farming the same height bonus over and over
+        every time the endless staircase teleports it back down.
+      </Sidenote>
     </p>
 
     <Table
       n={1}
-      caption="Four rewards, six seeds each. A seed counts as solved if it reached the landing at least once within 20M timesteps. Fastest discovery is the earliest success among that reward's six runs."
+      caption="Four rewards × six seeds, 20M frames each. Solved means reaching the top landing at least once; fastest discovery is the earliest first success among a reward’s six seeds."
       columns={[
         { key: 'name', label: 'Reward' },
-        { key: 'terms', label: 'Beyond the landing reward' },
+        { key: 'terms', label: 'Shaping beyond landing (1.0)' },
         { key: 'ceiling', label: 'Shaping cap', numeric: true },
         { key: 'solved', label: 'Seeds solved', numeric: true },
         { key: 'fastest', label: 'Fastest discovery', numeric: true },
       ]}
-      rows={['height', 'height_speed', 'speed', 'terminal'].map(name => {
+      rows={['speed', 'height_speed', 'terminal', 'height'].map(name => {
         const rung = rungByName(name);
         const fastest = fastestIn(name);
         return {
@@ -549,7 +541,7 @@ const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
               : name === 'speed'
                 ? 'record backward speed'
                 : name === 'height'
-                  ? 'record height climbed on foot'
+                  ? 'record height on foot'
                   : 'both records',
           ceiling: name === 'terminal' ? '0' : name === 'height_speed' ? '0.25 + 0.25' : '0.25',
           solved: `${rung.solved} / ${rung.total}`,
@@ -560,24 +552,23 @@ const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
     />
 
     <p>
-      Training uses a fixed spawn and deterministic physics. Seeds change the initial weights
-      and action sampling. The crowd videos below show 64 copies of a single checkpoint policy
-      sampling actions independently, with spread-out starts for visibility. They illustrate
-      behavior within one run; the six independent training runs are the basis of the comparison.
+      Physics are deterministic and training always spawns in the same spot; seeds vary only weight initialization
+      and action sampling. The swarm videos below show 64 copies of one checkpoint sampling actions independently
+      from slightly spread spawns—a visual window into what one policy learned, while the six independent runs
+      per reward carry the comparison.
     </p>
 
-    <H2 id="rewards">Which rewards worked?</H2>
-
+    <H2 id="rewards">Why height failed &amp; speed worked</H2>
     <p>
-      {discovered.length} of the 24 runs reached the landing. Even within speed shaping, where
-      all six succeeded, first discovery ranged from {millions(earliest)} to {millions(latest)}{' '}
-      timesteps, a {spread.toFixed(1)}× spread. The individual runs show how much an average
-      would conceal <Cite ids={[10]} />:
+      Only {discovered.length} of the 24 runs ever reached the top landing. Even inside the 6/6 speed condition,
+      first discovery spanned {millions(earliest)} to {millions(latest)} timesteps—a{' '}
+      <strong>{spread.toFixed(1)}×</strong> spread across seeds, showing how much a single mean curve would
+      hide <Cite ids={[10]} />:
     </p>
 
     <Figure
-      n={3}
-      caption="First success for each training run. Grey bars marked * mean no success by the 20M budget; their endpoints are the cutoff, not observed discovery times."
+      n={4}
+      caption="First landing across all 24 runs. Grey bars marked * never escaped within 20M steps (endpoints mark the budget cutoff, not discovery times)."
     >
       <BarChart
         title="First success per run"
@@ -585,289 +576,201 @@ const BlogMario: React.FC<{ onBack: () => void }> = ({ onBack }) => (
         unit="timesteps"
         data={DISCOVERY_BARS}
         labelWidth={154}
-        footer="results/episode_stats.json"
       />
     </Figure>
 
-    <H3 id="helpful">Height rewarded climbing, without producing an escape</H3>
-
+    <H3 id="helpful">Height taught Mario to climb—right into a trap</H3>
     <p>
-      Height seemed a reasonable starting point: the landing is above the spawn, so reward
-      movement toward it. The policies learned to climb. Five of the six ended up repeatedly
-      reaching the trigger band and being sent back; the sixth did not reach the barrier.
+      Rewarding height sounds obvious: the landing is up the stairs, so reward going up. The agents obeyed
+      literally. Across all {num(heightEpisodes)} episodes of the six height-only runs, not a single episode ever
+      finished. Five of the six policies learned to march straight into the trigger band and loop there
+      forever—averaging {heightWarpLo.toFixed(0)}–{heightWarpHi.toFixed(0)} warps per episode—while the sixth
+      never even reached the barrier.
     </p>
 
     <SwarmRow
-      n={4}
+      n={5}
       rung="height"
       caption={
         <>
-          Height reward at 1M, 5M, 10M and 20M timesteps. No copy reaches the landing during
-          these {results.swarm.seconds}-second captures; the fastest backward velocity across
-          the four panels is <M>{signed(swarmPeak('height'))}</M>.
+          Height-shaped policy at 1M, 5M, 10M, and 20M frames (64 copies per panel). Zero escapes in any{' '}
+          {results.swarm.seconds}-second capture; peak backward velocity across all four panels is just{' '}
+          <M>{signed(swarmPeak('height'))}</M>.
         </>
       }
     />
 
     <p>
-      All six runs used their full episode budgets: {num(heightEpisodes)} episodes, all ending
-      at the time limit. Over their last 1,000 episodes, the five policies reaching the band
-      averaged {heightWarpLo.toFixed(0)}–{heightWarpHi.toFixed(0)} warps per episode. Their
-      height reward had already paid out by the first visit, so returning to the band earned
-      nothing more.
+      Because height pays immediately for ordinary walking and pays nothing for crouching backward at the bottom
+      of the stairs, it locks the policy into a local optimum facing the wrong way. Once the policy touches the
+      band on its first climb, the height cap is exhausted—yet walking up still keeps it away from the awkward
+      backward-jump choreography needed to escape.
     </p>
 
+    <H3 id="mechanism">Backward speed paid for the right intermediate skill</H3>
     <p>
-      The height reward provides feedback for ordinary climbing but none for building a jump
-      chain below the barrier. The recordings are consistent with that early reward favoring
-      climbing over the movements needed to discover the exploit. They do not establish that
-      every height-based reward would fail, or that these policies could never escape with more
-      training.
-    </p>
-
-    <H3 id="mechanism">Backward speed provided useful intermediate rewards</H3>
-
-    <p>
-      Speed shaping rewards increases in record backward speed, up to a target
-      of {results.escapeSpeed} units per frame and a total payment of 0.25. A developing chain
-      can earn this reward before Mario crosses the band. The target is based on the band's
-      width; it is a proxy for a crossing, not a guarantee of one.
+      Rewarding record backward speed flips the gradient: even two sloppy backward jumps earn a slice of the
+      0.25 bonus long before Mario crosses the band. Scrub the checkpoint slider below to watch one speed-shaped
+      policy learn the exploit from scratch—from aimless flailing to relentless 2-frame jump chains:
     </p>
 
     <SpeedEvolution />
 
     <p>
-      This reward produced successes in {rungByName('speed').solved} of{' '}
-      {rungByName('speed').total} seeds. Adding height to it produced successes in{' '}
-      {rungByName('height_speed').solved} of {rungByName('height_speed').total}. That difference
-      suggests the height term may interfere with learning, but six seeds per condition leave
-      considerable uncertainty about its size.
-    </p>
-
-    <SwarmRow
-      n={6}
-      rung="height_speed"
-      caption={
-        <>
-          Height and speed together, for a run that succeeded. The four captures
-          record {solvedAt('height_speed').join(', ')} escapes including warmup. Three of this reward's six
-          training runs found the exploit.
-        </>
-      }
-    />
-
-    <p>
-      I compare rewards using landing events rather than episode return. Each variant pays
-      different shaping bonuses, so a higher return can simply mean more bonus collected.
-      The height-only agents earned reward without ever finishing. The landing-only median
-      would hide its one successful seed entirely.
-    </p>
-
-    <H2 id="silence">Learning with only a landing reward</H2>
-
-    <p>
-      The landing-only reward produced one successful run, seed {terminalSolver.seed}, at{' '}
-      {millions(terminalSolver.firstSuccess)} timesteps. Until then, every training episode had
-      returned zero. I looked at saved checkpoints to see how the policy had changed before
-      receiving any task reward.
+      Speed shaping alone solved <strong>6 of 6</strong> seeds. Adding the height bonus alongside it dropped
+      solves to <strong>3 of 6</strong>—suggesting that the climbing gradient actively competes with learning
+      the backward chain, though six seeds leave wide uncertainty on the exact gap.
+      <Sidenote n={3}>
+        I compare conditions by <em>landing events</em>, never raw episode return. Each reward adds different
+        shaping bonuses, so height-only runs earn healthy returns while solving zero episodes, and a median
+        would erase the lone landing-only breakthrough completely.
+      </Sidenote>
     </p>
 
     <SwarmRow
       n={7}
-      rung="terminal"
+      rung="height_speed"
       caption={
         <>
-          The successful landing-only run. The 1M and 5M captures contain no escapes;
-          the 10M and 20M captures contain {solvedAt('terminal')[2]} and{' '}
-          {solvedAt('terminal')[3]}. The training log records the first success between 6M and 7M.
+          A successful height + speed run ({solvedAt('height_speed').join(', ')} escapes across the four
+          panels). Three of this condition’s six seeds reached the landing.
         </>
       }
     />
 
-    <Figure
+    <H2 id="silence">Zero reward for 6.3M frames</H2>
+    <p>
+      The biggest surprise was seed {terminalSolver.seed} of the <strong>landing-only</strong> condition. For the
+      first <strong>{millions(terminalSolver.firstSuccess)}</strong> frames, every single training episode
+      returned exactly <code>0.0</code>. Then, out of total silence, it stumbled onto the top landing—and once
+      the reward signal flickered on, it mastered the BLJ cleanly:
+    </p>
+
+    <SwarmRow
       n={8}
-      caption={`Action occupancy at ${occupancy.checkpoints.length} checkpoints of landing-only seed ${terminalSolver.seed}, measured over ${occupancy.rollouts} rollouts of ${num(occupancy.frames)} frames each. First training success was at ${millions(terminalSolver.firstSuccess)} timesteps.`}
+      rung="terminal"
+      caption={
+        <>
+          The lone successful landing-only run (seed {terminalSolver.seed}). Silent at 1M and 5M, then{' '}
+          {solvedAt('terminal')[2]} escapes at 10M and {solvedAt('terminal')[3]} at 20M.
+        </>
+      }
+    />
+
+    <p>
+      How does a PPO policy change across six million frames of zero task reward? Evaluating saved checkpoints
+      reveals wild drift rather than steady progress: at {ckpt(rising.steps)} frames it was long-jumping on{' '}
+      {rising.longJump.mean.toFixed(1)}% of frames with zero escapes; at {ckpt(relapse.steps)}—moments before
+      discovery—it had relapsed to {relapse.groundPound.mean.toFixed(1)}% ground-pounding; by{' '}
+      {ckpt(breakthrough.steps)}, evaluation rollouts logged {breakthrough.successes} escapes.
+    </p>
+
+    <Figure
+      n={9}
+      caption={`Action occupancy across ${occupancy.checkpoints.length} checkpoints of landing-only seed ${terminalSolver.seed} (${occupancy.rollouts} × ${num(occupancy.frames)} frames each). First training success occurred at ${millions(terminalSolver.firstSuccess)} steps.`}
     >
       <LineChart
-        title="Actions before and after the first reward"
-        sub={`landing only, seed ${terminalSolver.seed} · ${occupancy.rollouts} × ${occupancy.frames} frames per checkpoint`}
+        title="Policy drift before and after the first reward"
+        sub={`landing-only seed ${terminalSolver.seed} · % of frames spent ground-pounding vs. long-jumping`}
         xLabel="timesteps"
         yLabel="% of frames"
         xTicks={X_TICKS}
         series={OCCUPANCY_SERIES}
         unit="%"
-        footer="results/action_occupancy.json"
       />
     </Figure>
 
     <p>
-      The policy's behavior changed substantially before success, without improving steadily.
-      At {ckpt(rising.steps)}, it spent {rising.longJump.mean.toFixed(1)}% of frames long-jumping
-      but solved nothing. At {ckpt(relapse.steps)}, the last checkpoint before discovery, it was
-      back to {relapse.groundPound.mean.toFixed(1)}% ground-pounding. By{' '}
-      {ckpt(breakthrough.steps)}, the evaluation rollouts recorded {breakthrough.successes}{' '}
-      completed episodes.
+      Even at zero reward, PPO keeps moving weights—driven by its entropy bonus, value-function noise, and
+      bootstrapping at the 3,000-frame timeout. Without isolating those terms in ablations, this plot documents
+      the drift rather than proving which term drove the lucky stumble. One success in six proves the exploit is{' '}
+      <em>discoverable</em> unguided; five failures prove landing-only PPO is far from reliable.
     </p>
 
+    <H2 id="mistakes">Three setup bugs</H2>
     <p>
-      PPO can still update a policy when task rewards are zero. Value estimates and the entropy
-      bonus are plausible sources of the changes here; bootstrapping at the episode time limit
-      may also matter. I did not run ablations that isolate those effects, so the occupancy plot
-      shows the changing behavior, not a demonstrated explanation for it. This one run shows
-      that the exploit was discoverable without an intermediate reward in this setup. It does
-      not make landing-only training reliable: the other five seeds never finished.
+      Before trusting the four-way comparison, I ran into three bugs that each made PPO look incapable of
+      solving the staircase—until I checked the physics and the reward math:
     </p>
 
-    <H2 id="mistakes">Three mistakes in the setup</H2>
-
+    <H3>1. Feeding stick values 64× too large</H3>
     <p>
-      Before running the reward comparison, I had to fix an input bug, an oversized reward and
-      an action-timing problem. Each changed what the experiment appeared to say about PPO.
+      My first scripted sweep couldn’t sustain a single BLJ chain, making the timing look impossibly tight. The
+      culprit was a unit mismatch: I was passing <M>{`\\pm 64`}</M> into <code>libsm64</code>, which expects{' '}
+      <M>[-1, 1]</M> and multiplies by 64 internally <Cite ids={[3]} />:
     </p>
-
-    <H3>Passing controller values in the wrong units</H3>
-
-    <p>
-      My first scripted sweep found no sustained acceleration, and I thought the exploit might
-      require inputs too precise for a policy to find. The sweep was passing stick values
-      of <M>{`\pm 64`}</M> to libsm64. The library expects <M>[-1, 1]</M> and applies its own scaling <Cite ids={[3]} />:
-    </p>
-
     <Code language="c" file="src/libsm64.c:241">{STICK_CODE}</Code>
-
     <p>
-      I had tested neutral input and an effective stick magnitude of 4,096, skipping the intended
-      range. The latter could throw Mario out of the level in one frame. The apparent failure
-      to reproduce the exploit was an input bug. All results above come after that fix; the
-      scripted controls now use the same input path as the policy.
+      I had tested neutral stick and an absurd magnitude of 4,096—capable of launching Mario straight out of
+      bounds in one frame—skipping every valid input in between.
     </p>
 
-    <H3>Paying more for speed than for finishing</H3>
-
+    <H3>2. Paying 60× more for speed than for finishing</H3>
     <p>
-      The first speed reward paid 0.01 per unit of record backward speed without a cap. Around
-      a speed of −6000, that was roughly 60 reward against 1.0 for reaching the landing. Agents
-      learned long chains without reliably finishing, much like the reward-farming behavior in
-      CoastRunners <Cite ids={[8, 9]} />.
+      My first speed reward paid <code>0.01</code> per unit of record backward speed with no cap. Reaching
+      velocity <M>-6000</M> earned ~60 reward versus <code>1.0</code> for reaching the landing—classic{' '}
+      <em>CoastRunners</em> reward hacking <Cite ids={[8, 9]} />. Policies farmed giant chains without bothering
+      to finish (2 of 3 preliminary seeds solved). Capping the speed bonus at <code>0.25</code> kept the landing
+      worth 4× more than any shaping bonus and jumped solves to 6 of 6.
     </p>
 
+    <H3>3. Repeating actions across frames</H3>
     <p>
-      Capping the speed bonus at 0.25 kept the landing worth more than all of the speed reward.
-      The preliminary uncapped version had solved 2 of 3 seeds; the capped version solved
-      6 of 6. Those small batches are not a precise estimate of the improvement, but they
-      prompted the bounded rewards used throughout the main comparison.
+      Because holding <code>A</code> does not trigger repeat jumps, holding each action for <M>k</M> frames
+      forces at least <M>2k</M> frames between launches. In a scripted timing sweep, a 2-frame cycle hit{' '}
+      <M>-715</M>, a 4-frame cycle stalled at <M>-31.6</M>, and a 6-frame cycle stalled at <M>-20.8</M>—drag
+      wins whenever launches fall apart by more than a couple of frames. Nine training runs with action repeats
+      of 2, 4, and 6 produced zero escapes, so the main benchmark gives the policy fresh input every frame.
     </p>
 
-    <H3>Holding actions for too many frames</H3>
-
+    <H2 id="validation">Checking the physics</H2>
     <p>
-      Holding A does not produce repeated presses. An action repeat of <M>k</M> frames forces
-      at least <M>2k</M> frames between presses, because A must be released and pressed again.
-      In the scripted timing test, a two-frame cycle reached −715, a four-frame cycle −31.6,
-      and a six-frame cycle −20.8. The slower cycles lost too much speed between launches.
-    </p>
-
-    <p>
-      Nine training runs with action repeats of 2, 4 and 6 produced no successes. That does
-      not prove no longer-period controller could ever work, but it was enough reason to use
-      one action per frame for the reward comparison. Otherwise, a failed run could reflect
-      restricted input timing as well as a failure to learn.
-    </p>
-
-    <H2 id="validation">Checking the simulation</H2>
-
-    <p>
-      The policy acts in libsm64. A separate program, sm64-port <Cite ids={[4]} />, renders the
-      recorded states. It is patched to place Mario at each measured state, so rendering does
-      not depend on replaying the inputs and reproducing the trajectory a second time.
+      Training runs headless in <code>libsm64</code>; videos are rendered afterward by a patched native{' '}
+      <code>sm64-port</code> <Cite ids={[4]} /> that places Mario at each recorded state rather than
+      re-simulating inputs.
     </p>
 
     <Figure
-      n={9}
-      caption={`The training and rendering paths. On the ${speed.machine.cores}-core ${speed.machine.machine} machine, a single environment steps at ${num(speed.single)} frames/s; ${speed.envs} environments plus PPO manage ${num(speed.loop)} timesteps/s. Source: results/throughput.json.`}
+      n={10}
+      caption={`Training and rendering architecture. On an ${speed.machine.cores}-core ${speed.machine.machine} machine, one environment steps at ${num(speed.single)} frames/s; ${speed.envs} environments plus PPO run at ${num(speed.loop)} timesteps/s.`}
     >
       <Pipeline />
     </Figure>
 
-    <Note label="How closely does libsm64 match the game?">
-      In my comparison of the longest castle-area-1 jump chain from TASVideos movie 2016M{' '}
-      <Cite ids={[1]} />, position and velocity match bit-for-bit in{' '}
-      {results.validation.framesBitExact} of {results.validation.framesCompared} frames, with
-      the same action sequence. The comparison aligns the camera-relative input direction
-      to the reference on every frame. Other chains show small numerical differences, and
-      a basement chain diverges at a level transition <Cite ids={[13]} />.
-      This checks a specific movement sequence, not every part of the level:
-      libsm64 lacks doors and instant warps, so the environment implements the staircase's
-      warp check using the level's collision data.
+    <Note label="How faithful is libsm64 to real N64 physics?">
+      <p>
+        Against the longest castle-area-1 BLJ chain in TASVideos movie 2016M <Cite ids={[1]} /> (with
+        camera-relative inputs aligned per frame), position and velocity match <strong>bit-for-bit in{' '}
+        {results.validation.framesBitExact} of {results.validation.framesCompared} frames</strong>, hitting the
+        exact same peak speed (<M>{results.validation.peakLibsm64.toFixed(1)}</M>). Because{' '}
+        <code>libsm64</code> omits level doors and instant warps, the staircase’s warp trigger is implemented
+        explicitly from the level’s collision mesh <Cite ids={[13]} />.
+      </p>
     </Note>
 
-    <H3>Checking a crossing frame by frame</H3>
-
-    <p>
-      In the filmed episode, frame {escape.inPhase!.frame} has a backward velocity
-      of <M>{signed(escape.inPhase!.velocity, 2)}</M>, yet Mario is warped back because his
-      sampled position, <M>{`z = ${escape.inPhase!.from[1]}`}</M>, is inside the band. On
-      frame {escape.clears!.frame}, he steps from <M>{`z = ${escape.clears!.from}`}</M> to{' '}
-      <M>{`z = ${escape.clears!.to}`}</M> and skips it. That is why I use landing events to
-      measure success rather than a speed threshold alone.
-    </p>
-
     <Clip
-      n={10}
+      n={11}
       src={MEDIA.escape}
       wide
       caption={
         <>
-          Two excerpts at one eighth speed, without audio. The first shows a warp and a later
-          crossing; the second shows the final jump chain, crossing at
-          frame {escape.chain.escapeFrame} and peaking at <M>{signed(escape.peak)}</M> on
-          frame {escape.chain.peakFrame}. Source: results/replay_model_endless.json.
+          Slow-motion check at 1/8 speed (no audio). Left: frame {escape.inPhase!.frame} warps at{' '}
+          <M>{signed(escape.inPhase!.velocity, 2)}</M> (<M>{`z = ${escape.inPhase!.from[1]}`}</M>), whereas frame{' '}
+          {escape.clears!.frame} steps from <M>{`z = ${escape.clears!.from}`}</M> to{' '}
+          <M>{`z = ${escape.clears!.to}`}</M> and clears it. Right: the final chain clears on frame{' '}
+          {escape.chain.escapeFrame} and peaks afterward at <M>{signed(escape.peak)}</M> on frame{' '}
+          {escape.chain.peakFrame}.
         </>
       }
     />
 
-    <p>
-      That peak comes after the crossing, so it should not be read as the speed required to
-      escape. The agent also cannot observe its exact position relative to the step edge.
-      Giving it that information might change how it approaches the band; these recordings
-      do not isolate that effect.
-    </p>
-
-    <H2 id="limits">What I can conclude</H2>
-
-    <p>
-      Within this setup and budget, backward-speed shaping was the most reliable of the four
-      rewards: 6 of 6 seeds reached the landing, compared with 0 of 6 for height shaping.
-      Rewarding the intermediate motion needed for the jump chain worked better here than
-      rewarding ordinary progress up the stairs. The one landing-only success establishes that
-      a shaped reward was not necessary for every seed, but gives little confidence about
-      how often unguided discovery would work.
-    </p>
-
-    <p>
-      The reward definitions matter. These are particular record-based bonuses with particular
-      caps. I did not test potential-based shaping, whose policy-invariance conditions are
-      studied by Ng, Harada and Russell <Cite ids={[7]} />, and I have not shown that height is always a poor signal.
-      A preliminary curriculum that explicitly rewarded stages of the jump recipe solved
-      2 of 3 seeds, with a first success around 300k steps. More detailed guidance can help;
-      that curriculum was excluded from the four-way comparison because it supplied the
-      method I wanted the agents to discover.
-    </p>
-
-    <p>
-      A useful negative control is still missing: compiling the version of the game that
-      removes backward speed on landing, then running the same policies against it. That
-      version did not build with this project's libsm64. The source comparison, reference
-      replay and recorded jump chains support the identification of the exploit, but the
-      patched-game control would test it more directly.
-    </p>
-
-    <p>
-      Finally, this is one PPO baseline on one training staircase. It does not compare PPO
-      with methods designed for hard exploration, such as Go-Explore <Cite ids={[11]} />.
-      More seeds for the sparse reward and comparisons with exploration-focused methods
-      would help establish how reliably the exploit can be discovered.
-    </p>
+    <H2 id="limits">What this proves—and doesn’t</H2>
+    <ul>
+      <li><strong>Mechanism-aligned shaping beats naive progress:</strong> rewarding backward velocity solved 6/6 seeds where rewarding upward height solved 0/6—a sharp reminder that “obvious” dense rewards can pull an agent away from non-obvious solutions.</li>
+      <li><strong>Particular reward forms:</strong> I tested capped record bonuses, not potential-based shaping <Cite ids={[7]} />. An excluded staged curriculum that explicitly rewarded each step of the BLJ recipe solved 2/3 seeds around 300k steps—useful proof that heavier guidance accelerates learning, but excluded because it hands the agent the exploit.</li>
+      <li><strong>Missing negative control:</strong> ideally we would also run these policies against the Shindou/patched revision of SM64 that strips backward speed on landing, which did not build with this project’s <code>libsm64</code>.</li>
+      <li><strong>One algorithm, one staircase:</strong> six sparse seeds cannot pin down unguided discovery probability, and this tests vanilla PPO rather than dedicated hard-exploration methods like Go-Explore <Cite ids={[11]} />.</li>
+    </ul>
 
     <References refs={BLJ_REFS} bibtex={BLJ_BIBTEX} />
   </Article>

@@ -31,9 +31,14 @@ const App: React.FC = () => {
   const slug = postSlugFromHash(hash);
   if (slug) {
     return (
-      <div className="min-h-screen bg-stone-50 dark:bg-stone-950">
-        <div className="px-5 sm:px-8 py-12 sm:py-16">
-          <Post slug={slug} onBack={() => { window.location.hash = 'work'; }} />
+      <div className="min-h-screen" style={{ backgroundColor: 'var(--color-bg)' }}>
+        <div className="px-5 sm:px-8 py-10 sm:py-16">
+          <Post
+            slug={slug}
+            onBack={() => { window.location.hash = 'work'; }}
+            isDark={isDark}
+            toggleTheme={toggleTheme}
+          />
         </div>
       </div>
     );

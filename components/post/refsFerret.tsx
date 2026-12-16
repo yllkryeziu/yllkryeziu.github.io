@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Reference } from './Article';
+import { POST_BY_SLUG } from './posts';
 
 export const FERRET_REFS: Reference[] = [
   {
@@ -60,7 +61,7 @@ export const FERRET_REFS: Reference[] = [
 ];
 
 export const FERRET_BIBTEX = `@misc{kryeziu2026ferret,
-  title   = {How code search works, and what coding agents need from it},
+  title   = {${POST_BY_SLUG.ferret.title}},
   author  = {Kryeziu, Yll},
   year    = {2026},
   month   = {October},

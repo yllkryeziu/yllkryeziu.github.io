@@ -8,10 +8,19 @@ const BlogMario = lazy(() => import('./BlogMario'));
 const BlogFerret = lazy(() => import('./BlogFerret'));
 
 const PostFallback: React.FC = () => (
-  <div style={{ padding: '3rem 0', color: 'var(--color-text-muted)', fontSize: '13px' }}>Loading…</div>
+  <div style={{ padding: '3rem 0', color: 'var(--color-text-muted)', fontSize: '13px', textAlign: 'center' }}>
+    Loading…
+  </div>
 );
 
-const Post: React.FC<{ slug: PostSlug; onBack: () => void }> = ({ slug, onBack }) => {
+interface PostProps {
+  slug: PostSlug;
+  onBack: () => void;
+  isDark: boolean;
+  toggleTheme: () => void;
+}
+
+const Post: React.FC<PostProps> = ({ slug, onBack, isDark, toggleTheme }) => {
   const href = POST_BY_SLUG[slug].href;
 
   useEffect(() => {
@@ -21,12 +30,14 @@ const Post: React.FC<{ slug: PostSlug; onBack: () => void }> = ({ slug, onBack }
 
   if (href) return <a href={href}>Open {POST_BY_SLUG[slug].title}</a>;
 
+  const shared = { onBack, isDark, toggleTheme };
+
   return (
     <Suspense fallback={<PostFallback />}>
-      {slug === 'ferret' && <BlogFerret onBack={onBack} />}
-      {slug === 'blj' && <BlogMario onBack={onBack} />}
-      {slug === 'thesis' && <BlogThesis onBack={onBack} />}
-      {slug === 'simd' && <BlogSimdjson onBack={onBack} />}
+      {slug === 'ferret' && <BlogFerret {...shared} />}
+      {slug === 'blj' && <BlogMario {...shared} />}
+      {slug === 'thesis' && <BlogThesis {...shared} />}
+      {slug === 'simd' && <BlogSimdjson {...shared} />}
     </Suspense>
   );
 };
