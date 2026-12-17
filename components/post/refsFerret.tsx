@@ -15,8 +15,8 @@ export const FERRET_REFS: Reference[] = [
   },
   {
     n: 3,
-    text: <>Google. <em>RE2: a regular expression library with linear-time matching</em>.</>,
-    url: 'https://github.com/google/re2',
+    text: <>Gallant, A. <em>ripgrep</em> and the Rust <code>regex</code> / <code>regex-syntax</code> crates.</>,
+    url: 'https://github.com/BurntSushi/ripgrep',
   },
   {
     n: 4,
@@ -30,33 +30,13 @@ export const FERRET_REFS: Reference[] = [
   },
   {
     n: 6,
-    text: <>Apple. <em>File System Events</em>. Core Services documentation.</>,
-    url: 'https://developer.apple.com/documentation/coreservices/file_system_events',
+    text: <>Brunsfeld, M. et al. <em>Tree-sitter: an incremental parsing system for programming tools</em>.</>,
+    url: 'https://tree-sitter.github.io/tree-sitter/',
   },
   {
     n: 7,
-    text: <>Meta. <em>Watchman: a file watching service</em>.</>,
-    url: 'https://facebook.github.io/watchman/',
-  },
-  {
-    n: 8,
-    text: <><em>Model Context Protocol</em>. Specification.</>,
-    url: 'https://modelcontextprotocol.io',
-  },
-  {
-    n: 9,
-    text: <>OpenAI. <em>Codex CLI</em>. Version 0.160.0.</>,
-    url: 'https://github.com/openai/codex',
-  },
-  {
-    n: 10,
-    text: <><em>Loc-Bench_V1</em>, the code localization benchmark released with LocAgent.</>,
-    url: 'https://huggingface.co/datasets/czlll/Loc-Bench_V1',
-  },
-  {
-    n: 11,
-    text: <><em>The SWE-Bench Illusion: When State-of-the-Art LLMs Remember Instead of Reason</em>. arXiv:2506.12286, 2025.</>,
-    url: 'https://arxiv.org/abs/2506.12286',
+    text: <>Git Project. <em>Git index format (DIRC versions 2, 3, and 4)</em>. <code>gitformat-index(5)</code>.</>,
+    url: 'https://git-scm.com/docs/gitformat-index',
   },
 ];
 
@@ -64,6 +44,6 @@ export const FERRET_BIBTEX = `@misc{kryeziu2026ferret,
   title   = {${POST_BY_SLUG.ferret.title}},
   author  = {Kryeziu, Yll},
   year    = {2026},
-  month   = {October},
+  month   = {December},
   url     = {https://yllkryeziu.github.io/#work/ferret}
 }`;

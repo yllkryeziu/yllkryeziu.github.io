@@ -10,7 +10,111 @@
   font-size: 11.5px;
 }
 
-/* --- Figure 1: Minimal 3-file trigram lookup --- */
+/* --- Figure 1: Transparent ferret-rg router --- */
+.ft-router {
+  display: grid;
+  gap: 12px;
+}
+
+.ft-router-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 10px 13px;
+}
+
+.ft-router-cmd {
+  font: 600 12.5px var(--font-mono);
+  color: var(--color-text);
+}
+
+.ft-router-note {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.ft-router-branches {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .ft-router-branches {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.ft-route-card {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 12px 14px;
+}
+
+.ft-route-card.fast {
+  border-top: 2.5px solid var(--series-1);
+}
+
+.ft-route-card.bypass {
+  border-top: 2.5px solid var(--series-mute);
+}
+
+.ft-route-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ft-route-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+.ft-route-tag {
+  font: 600 11px var(--font-mono);
+  color: var(--series-1);
+  white-space: nowrap;
+}
+
+.ft-route-card.bypass .ft-route-tag {
+  color: var(--color-text-muted);
+}
+
+.post .ft-route-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.post .ft-route-card li {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--color-text-subtle);
+  padding-left: 14px;
+  position: relative;
+}
+
+.post .ft-route-card li::before {
+  content: '·';
+  position: absolute;
+  left: 3px;
+  color: var(--color-text-muted);
+  font-weight: 700;
+}
+
+/* --- Figure 2: Minimal 3-file trigram lookup --- */
 .ft-trigrams {
   display: flex;
   flex-wrap: wrap;
@@ -106,7 +210,7 @@
   padding: 0 1px;
 }
 
-/* --- Figure 2: Clean static regex -> trigram translation --- */
+/* --- Figure 3: Static regex -> trigram translation --- */
 .ft-plan-rows {
   display: grid;
   gap: 10px;
@@ -185,144 +289,7 @@
   margin-top: 2px;
 }
 
-/* --- Figure 3: Compact 8-file Top-K early stop --- */
-.ft-topk-rows {
-  display: grid;
-  gap: 4px;
-}
-
-.ft-topk-row {
-  display: grid;
-  grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) 5.2rem;
-  gap: 10px;
-  align-items: center;
-  padding: 2px 0;
-}
-
-.ft-topk-row.skipped {
-  opacity: 0.36;
-}
-
-.ft-topk-lbl {
-  font: 11.5px var(--font-mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--color-text-subtle);
-}
-
-.ft-topk-row.top3 .ft-topk-lbl {
-  color: var(--color-text);
-  font-weight: 600;
-}
-
-.ft-topk-track {
-  position: relative;
-  height: 16px;
-  background: linear-gradient(to right, var(--series-grid) 1px, transparent 1px) 0 0 / 25% 100%;
-}
-
-.ft-prior {
-  position: absolute;
-  top: 4px;
-  left: 0;
-  height: 8px;
-  background: var(--series-mute);
-  border-radius: 1px 0 0 1px;
-}
-
-.ft-ceil {
-  position: absolute;
-  top: 4px;
-  height: 8px;
-  background: repeating-linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--series-1) 30%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-  border: 1px solid color-mix(in srgb, var(--series-1) 40%, transparent);
-  border-left: 0;
-  transition: width 220ms ease;
-}
-
-.ft-dot {
-  position: absolute;
-  top: 2px;
-  width: 11px;
-  height: 11px;
-  margin-left: -5.5px;
-  border-radius: 50%;
-  background: var(--series-1);
-  border: 2px solid var(--color-bg);
-}
-
-.ft-topk-row.top3 .ft-dot {
-  background: var(--series-3);
-}
-
-.ft-cut {
-  position: absolute;
-  top: -3px;
-  bottom: -3px;
-  border-left: 2px dashed var(--series-2);
-}
-
-.ft-st {
-  font-size: 11px;
-  font-weight: 600;
-  text-align: right;
-}
-
-.ft-st.top { color: var(--series-3); }
-.ft-st.ver { color: var(--series-1); }
-.ft-st.cnt { color: var(--series-4); }
-.ft-st.skp { color: var(--color-text-muted); font-weight: 500; }
-
-.ft-stop-rule {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 0;
-  font: 600 10.5px var(--font-mono);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--series-2);
-}
-
-.ft-stop-rule::before,
-.ft-stop-rule::after {
-  content: '';
-  flex: 1;
-  border-top: 1px dashed var(--series-2);
-}
-
-.ft-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  margin-top: 12px;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
-}
-
-.ft-legend i {
-  display: inline-block;
-  width: 14px;
-  height: 8px;
-  vertical-align: middle;
-  margin-right: 5px;
-}
-
-@media (max-width: 640px) {
-  .ft-topk-row {
-    grid-template-columns: minmax(0, 1fr) 4.8rem;
-  }
-  .ft-topk-lbl {
-    grid-column: 1 / -1;
-  }
-}
-
-/* --- Figure 5: Side-by-side cookie timelines --- */
+/* --- Figure 5: Clean fast path vs incremental dirty refresh --- */
 .ft-barrier-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -339,11 +306,11 @@
   background: var(--color-bg);
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  padding: 11px 13px;
+  padding: 12px 14px;
 }
 
-.ft-tl-card.bad { border-top: 2.5px solid var(--series-2); }
-.ft-tl-card.good { border-top: 2.5px solid var(--series-3); }
+.ft-tl-card.clean { border-top: 2.5px solid var(--series-3); }
+.ft-tl-card.dirty { border-top: 2.5px solid var(--series-1); }
 
 .ft-tl-title {
   font-size: 12.5px;
@@ -363,7 +330,7 @@
 .post .ft-tl-card li {
   margin: 0;
   display: grid;
-  grid-template-columns: 3.9rem minmax(0, 1fr);
+  grid-template-columns: 4.1rem minmax(0, 1fr);
   gap: 8px;
   font-size: 12px;
   line-height: 1.45;
@@ -377,23 +344,16 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ft-tl-card .bad-txt { color: var(--series-2); font-weight: 600; }
 .ft-tl-card .good-txt { color: var(--series-3); font-weight: 600; }
+.ft-tl-card .accent-txt { color: var(--series-1); font-weight: 600; }
 
-/* --- Figures 6 & 7: Experiment plots --- */
-.ferret-charts {
+/* --- Figure 6: Release benchmarks --- */
+.ft-bench-stack {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
 }
 
-@media (min-width: 900px) {
-  .ferret-charts.two {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-/* --- Tool output samples --- */
+/* --- Terminal output samples --- */
 .ferret-out {
   margin: 1.4rem 0;
   border: 1px solid var(--color-border);

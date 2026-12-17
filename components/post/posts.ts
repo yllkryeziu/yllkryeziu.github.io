@@ -24,12 +24,12 @@ export const POSTS: PostMeta[] = [
   {
     slug: 'ferret',
     preview: 'work/ferret.jpg',
-    label: 'code search for coding agents',
-    title: 'How code search works, and what coding agents need from it',
-    dek: 'Coding agents search a repository roughly ten times per task, often four at once in separate git worktrees. I built Ferret, a trigram search engine for that workload, and ran controlled experiments to see whether real agents benefit from it.',
-    date: 'October 2026',
-    readingTime: '10 min read',
-    sortDate: 202610,
+    label: 'code search for agent swarms',
+    title: 'Code search for agent swarms',
+    dek: 'ripgrep is built for one search at a time: it spawns a thread per core and walks every file on disk. When four coding agents search separate git worktrees in parallel, those scans collide on CPU cores and filesystem locks. Here is how Ferret shares one trigram and tree-sitter index across worktrees behind a drop-in rg shim.',
+    date: 'December 2026',
+    readingTime: '8 min read',
+    sortDate: 202612,
     repo: { label: 'ferret', url: 'https://github.com/yllkryeziu/ferret' },
   },
   {
