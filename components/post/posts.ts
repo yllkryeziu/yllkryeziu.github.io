@@ -26,7 +26,7 @@ export const POSTS: PostMeta[] = [
     preview: 'work/ferret.jpg',
     label: 'code search for agent swarms',
     title: 'Code search for agent swarms',
-    dek: 'ripgrep is built for one search at a time: it spawns a thread per core and walks every file on disk. When four coding agents search separate git worktrees in parallel, those scans collide on CPU cores and filesystem locks. Here is how Ferret shares one trigram and tree-sitter index across worktrees behind a drop-in rg shim.',
+    dek: 'ripgrep is built for one search at a time: it spawns a thread per core and walks every file on disk. When four agents search separate Linux 6.12 worktrees in parallel, those scans jump from 1.4 s to 6.1–9.3 s. Here is how Ferret shares one trigram and tree-sitter index across worktrees behind a drop-in rg shim.',
     date: 'December 2026',
     readingTime: '8 min read',
     sortDate: 202612,

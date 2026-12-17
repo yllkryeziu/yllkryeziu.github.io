@@ -17,7 +17,7 @@ export const RouterFigure: React.FC = () => (
       <div className="ft-route-card fast">
         <div className="ft-route-head">
           <span className="ft-route-title">Serve from ferretd</span>
-          <span className="ft-route-tag">~2.2 ms CLI · 35–208 µs IPC</span>
+          <span className="ft-route-tag">5–11 ms on Linux 6.12</span>
         </div>
         <ul>
           <li>Target sits inside an indexed git repository or linked worktree.</li>
@@ -278,9 +278,9 @@ export const WorktreeFigure: React.FC = () => (
     </text>
 
     {[
-      { y: 26, title: 'Agent 1 · wt1 (424 ms cold)', parse: 'a1f', server: '3c9', edited: false },
-      { y: 92, title: 'Agent 2 · wt2 edited (27 ms)', parse: '9d4', server: '3c9', edited: true },
-      { y: 158, title: 'Agent 3 · wt3 (30 ms)', parse: 'a1f', server: '3c9', edited: false },
+      { y: 26, title: 'Agent 1 · wt1 (15.6 s cold)', parse: 'a1f', server: '3c9', edited: false },
+      { y: 92, title: 'Agent 2 · wt2 edited (1.3 s)', parse: '9d4', server: '3c9', edited: true },
+      { y: 158, title: 'Agent 3 · wt3 (2.7 s)', parse: 'a1f', server: '3c9', edited: false },
     ].map(w => (
       <g key={w.title}>
         <rect
@@ -359,32 +359,38 @@ export const FreshnessFigure: React.FC = () => (
   </div>
 );
 
-/* ---------- Figure 6: Release benchmarks (10,000-file repo, Apple M3) ---------- */
+/* ---------- Figure 6: Real Linux 6.12 release benchmarks (Apple M3) ---------- */
 
 interface BenchRow {
   label: string;
+  shortLabel?: string;
   rg: number;
   ferret: number;
   speedup: string;
+  rgWins?: boolean;
   group: 'solo' | 'team';
 }
 
 const BENCH_ROWS: BenchRow[] = [
-  { group: 'solo', label: 'Rare literal (5 hits)', rg: 78.60, ferret: 2.26, speedup: '34.8×' },
-  { group: 'solo', label: 'Medium literal (60 hits)', rg: 69.40, ferret: 2.30, speedup: '30.2×' },
-  { group: 'solo', label: 'Case-insensitive -i', rg: 68.06, ferret: 2.24, speedup: '30.4×' },
-  { group: 'solo', label: 'Regex alternation', rg: 71.03, ferret: 2.15, speedup: '33.0×' },
-  { group: 'solo', label: 'Type filter -t rust', rg: 29.62, ferret: 2.16, speedup: '13.7×' },
-  { group: 'team', label: '4× rare literal', rg: 754.09, ferret: 2.57, speedup: '293×' },
-  { group: 'team', label: '4× medium literal', rg: 864.01, ferret: 2.76, speedup: '313×' },
-  { group: 'team', label: '4× regex alternation', rg: 737.28, ferret: 2.94, speedup: '251×' },
+  { group: 'solo', label: 'tcp_v4_do_rcv (14 hits)', shortLabel: 'tcp_v4_do_rcv', rg: 1448.3, ferret: 5.42, speedup: '267×' },
+  { group: 'solo', label: 'ext4_.*_inode (1,019 hits)', shortLabel: 'ext4_.*_inode', rg: 1344.38, ferret: 8.2, speedup: '164×' },
+  { group: 'solo', label: '-l mutex_lock\\( (5,653 files)', shortLabel: '-l mutex_lock', rg: 1251.74, ferret: 36.36, speedup: '34.4×' },
+  { group: 'solo', label: 'return -ENOMEM (34,534 hits)', shortLabel: 'return -ENOMEM', rg: 1604.0, ferret: 168.42, speedup: '9.5×' },
+  { group: 'solo', label: '-l -- -> (36,859 files)', shortLabel: '-l -- -> (2-char)', rg: 1475.97, ferret: 130.86, speedup: '11.3×' },
+  { group: 'solo', label: 'folio_lock mm/ (scoped)', shortLabel: 'folio_lock mm/', rg: 6.94, ferret: 3.33, speedup: '2.1×' },
+  { group: 'solo', label: 'mutex_lock | head -n 20', shortLabel: 'mutex_lock | head', rg: 6.44, ferret: 9.68, speedup: '0.67×', rgWins: true },
+  { group: 'team', label: '4 distinct realistic queries', shortLabel: '4 distinct queries', rg: 6113.75, ferret: 9.83, speedup: '622×' },
+  { group: 'team', label: '4× tcp_v4_do_rcv (rare)', shortLabel: '4× tcp_v4_do_rcv', rg: 8787.87, ferret: 23.01, speedup: '382×' },
+  { group: 'team', label: '4× -l mutex_lock\\( (broad)', shortLabel: '4× -l mutex_lock', rg: 8769.38, ferret: 53.45, speedup: '164×' },
+  { group: 'team', label: '4× mutex_lock\\( (~99k lines)', shortLabel: '4× mutex_lock', rg: 9256.85, ferret: 115.28, speedup: '80.3×' },
 ];
 
 const REG_ROWS = [
-  { label: 'Worktree #1 (cold)', shortLabel: 'wt #1 (cold)', ms: 424, note: '10,000 new blobs', shortNote: '10k new', primary: true },
-  { label: 'Worktree #2 (shared)', shortLabel: 'wt #2', ms: 27, note: '0 new · 15.7× faster', shortNote: '15.7×', primary: false },
-  { label: 'Worktree #3 (shared)', shortLabel: 'wt #3', ms: 30, note: '0 new · 14.1× faster', shortNote: '14.1×', primary: false },
-  { label: 'Worktree #4 (shared)', shortLabel: 'wt #4', ms: 21, note: '0 new · 20.2× faster', shortNote: '20.2×', primary: false },
+  { label: 'Worktree #1 (cold)', shortLabel: 'wt #1 (cold)', sec: 15.61, note: '84,711 new blobs', shortNote: '84.7k new', primary: true },
+  { label: 'Worktree #2 (shared)', shortLabel: 'wt #2', sec: 1.30, note: '0 new · 12.1× faster', shortNote: '12.1×', primary: false },
+  { label: 'Worktree #3 (shared)', shortLabel: 'wt #3', sec: 2.73, note: '0 new · 5.7× faster', shortNote: '5.7×', primary: false },
+  { label: 'Worktree #4 (shared)', shortLabel: 'wt #4', sec: 2.24, note: '0 new · 7.0× faster', shortNote: '7.0×', primary: false },
+  { label: 'Warm restart (wt #1)', shortLabel: 'restart', sec: 2.42, note: '0 new · 548 MiB RSS', shortNote: '548 MiB', primary: false },
 ];
 
 export const BenchFigure: React.FC = () => {
@@ -392,7 +398,7 @@ export const BenchFigure: React.FC = () => {
   const { ref: regRef, width: regWidth } = usePlotWidth();
 
   const narrow = width < 480;
-  const left = narrow ? 124 : 158;
+  const left = narrow ? 124 : 186;
   const right = 58;
   const top = 12;
   const headH = 22;
@@ -400,9 +406,9 @@ export const BenchFigure: React.FC = () => {
   const bottom = 28;
 
   const lines: ({ head: string } | BenchRow)[] = [
-    { head: 'Solo CLI (15-iter median)' },
+    { head: 'Solo CLI on Linux 6.12 (7-iter median)' },
     ...BENCH_ROWS.filter(r => r.group === 'solo'),
-    { head: '4 concurrent worktrees (10-round wall median)' },
+    { head: '4 concurrent Linux 6.12 worktrees (7-round wall median)' },
     ...BENCH_ROWS.filter(r => r.group === 'team'),
   ];
 
@@ -414,33 +420,34 @@ export const BenchFigure: React.FC = () => {
   });
   const height = y + bottom;
   const minMs = 1;
-  const maxMs = 1200;
+  const maxMs = 12000;
   const x = (ms: number) => left + ((Math.log10(ms) - Math.log10(minMs)) / (Math.log10(maxMs) - Math.log10(minMs))) * (width - left - right);
-  const ticks = [1, 3, 10, 30, 100, 300, 1000];
+  const ticks = [1, 3, 10, 30, 100, 300, 1000, 3000, 10000];
 
   const regNarrow = regWidth < 480;
   const regLeft = regNarrow ? 86 : 148;
-  const regRight = regNarrow ? 104 : 186;
+  const regRight = regNarrow ? 110 : 186;
   const regRowH = 28;
   const regH = REG_ROWS.length * regRowH + 8;
   const regPlotW = Math.max(40, regWidth - regLeft - regRight);
-  const regScale = (ms: number) => (ms / 450) * regPlotW;
+  const regScale = (sec: number) => (sec / 16.5) * regPlotW;
 
   return (
     <div className="ft-bench-stack">
       <div className="chart">
-        <div className="chart-title">Query latency on a 10,000-file repository (log scale)</div>
+        <div className="chart-title">Query latency on Linux 6.12 (85,319 files, log scale)</div>
         <div className="chart-sub">End-to-end CLI wall time in milliseconds, lower is faster (Apple M3, exact stdout parity verified)</div>
         <div className="chart-legend">
           <span><i style={{ background: 'var(--series-mute)' }} />ripgrep 15.2.0</span>
-          <span><i style={{ background: 'var(--series-1)' }} />ferret-rg (includes ~2.1 ms process spawn)</span>
+          <span><i style={{ background: 'var(--series-1)' }} />ferret-rg</span>
+          <span><i style={{ background: 'var(--series-2)' }} />ripgrep faster (piped early exit)</span>
         </div>
         <div ref={ref} className="chart-plot">
-          <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Log-scale query latency comparing ripgrep and ferret-rg solo and across 4 concurrent worktrees">
+          <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Log-scale query latency on Linux 6.12 comparing ripgrep and ferret-rg solo and across 4 concurrent worktrees">
             {ticks.map(t => (
               <g key={t}>
                 <line x1={x(t)} x2={x(t)} y1={top} y2={height - bottom + 4} stroke="var(--series-grid)" strokeDasharray="2 3" />
-                <text className="chart-axis" x={x(t)} y={height - 8} textAnchor="middle">{t >= 1000 ? '1s' : `${t}ms`}</text>
+                <text className="chart-axis" x={x(t)} y={height - 8} textAnchor="middle">{t >= 1000 ? `${t / 1000}s` : `${t}ms`}</text>
               </g>
             ))}
             {lines.map((l, i) => {
@@ -456,10 +463,17 @@ export const BenchFigure: React.FC = () => {
               return (
                 <g key={l.label}>
                   <title>{`${l.label}: ripgrep ${l.rg.toFixed(2)} ms vs. ferret-rg ${l.ferret.toFixed(2)} ms (${l.speedup})`}</title>
-                  <text className="chart-label" x={0} y={rowTop + 14}>{l.label}</text>
+                  <text className="chart-label" x={0} y={rowTop + 14}>{narrow && l.shortLabel ? l.shortLabel : l.label}</text>
                   <rect x={left} y={rowTop} width={Math.max(2, x(l.rg) - left)} height={barH} rx="1.5" fill="var(--series-mute)" />
-                  <rect x={left} y={rowTop + barH + 2} width={Math.max(2, x(l.ferret) - left)} height={barH} rx="1.5" fill="var(--series-1)" />
-                  <text className="chart-value on" x={width - right + 8} y={rowTop + 15}>{l.speedup}</text>
+                  <rect x={left} y={rowTop + barH + 2} width={Math.max(2, x(l.ferret) - left)} height={barH} rx="1.5" fill={l.rgWins ? 'var(--series-2)' : 'var(--series-1)'} />
+                  <text
+                    className={`chart-value${l.rgWins ? '' : ' on'}`}
+                    style={l.rgWins ? { fill: 'var(--series-2)', fontWeight: 600 } : undefined}
+                    x={width - right + 8}
+                    y={rowTop + 15}
+                  >
+                    {l.speedup}
+                  </text>
                 </g>
               );
             })}
@@ -468,23 +482,23 @@ export const BenchFigure: React.FC = () => {
       </div>
 
       <div className="chart">
-        <div className="chart-title">Worktree registration time (10,000 files, 29.6 MiB per worktree)</div>
-        <div className="chart-sub">Worktrees #2 to #4 read .git/index directly and reuse all 10,000 indexed blobs (34.72 MiB total index)</div>
+        <div className="chart-title">Worktree registration on Linux 6.12 (85,262 text files per worktree)</div>
+        <div className="chart-sub">Worktrees #2 to #4 read .git/index directly and reuse all 84,711 unique blobs (548 MiB steady-state RSS across all four)</div>
         <div ref={regRef} className="chart-plot">
-          <svg viewBox={`0 0 ${regWidth} ${regH}`} role="img" aria-label="Registration time for four linked worktrees">
+          <svg viewBox={`0 0 ${regWidth} ${regH}`} role="img" aria-label="Registration time for four linked Linux 6.12 worktrees and warm restart">
             <line x1={regLeft} x2={regLeft} y1={2} y2={regH - 2} stroke="var(--color-text-subtle)" strokeWidth="0.8" />
             {REG_ROWS.map((r, i) => {
               const ry = i * regRowH + 5;
-              const bw = Math.max(4, regScale(r.ms));
+              const bw = Math.max(4, regScale(r.sec));
               return (
                 <g key={r.label}>
-                  <title>{`${r.label}: ${r.ms} ms (${r.note})`}</title>
+                  <title>{`${r.label}: ${r.sec.toFixed(2)} s (${r.note})`}</title>
                   <text className="chart-label" x={regLeft - 10} y={ry + 13} textAnchor="end">
                     {regNarrow ? r.shortLabel : r.label}
                   </text>
                   <rect x={regLeft} y={ry} width={bw} height={18} rx="2" fill={r.primary ? 'var(--series-mute)' : 'var(--series-3)'} />
                   <text className={`chart-value${r.primary ? '' : ' on'}`} x={regLeft + bw + 8} y={ry + 13}>
-                    {r.ms} ms · {regNarrow ? r.shortNote : r.note}
+                    {r.sec.toFixed(2)} s · {regNarrow ? r.shortNote : r.note}
                   </text>
                 </g>
               );

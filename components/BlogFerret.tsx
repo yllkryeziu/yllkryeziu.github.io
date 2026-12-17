@@ -25,7 +25,7 @@ const TOC = [
   { id: 'regex', label: 'Turning regexes into lookups' },
   { id: 'worktrees', label: 'Sharing one index across worktrees' },
   { id: 'interface', label: 'Hiding behind ripgrep, plus fsym' },
-  { id: 'benchmarks', label: 'Benchmarks and limits' },
+  { id: 'benchmarks', label: 'Linux 6.12 benchmarks and limits' },
 ];
 
 interface PostProps {
@@ -73,7 +73,7 @@ const FsymSample: React.FC = () => (
 const SETUP_SNIPPET = `export PATH="/path/to/ferret/target/release:$PATH"
 eval "$(ferret shim-dir)"   # puts ferret-rg ahead of rg on PATH as \`rg\`
 ferret index /path/to/repo  # pre-index a repo or linked worktree
-fsym plan_query             # definition body + ranked callers in one call`;
+fsym tcp_v4_do_rcv          # definition body + ranked callers in one call`;
 
 const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
   <Article
@@ -92,36 +92,36 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       <code>ripgrep</code> <Cite ids={[3]} /> is a remarkably good tool for one developer running one search at
       a time. By default it spawns a pool of threads matching your CPU cores, walks the directory tree in
       parallel, and scans every file with SIMD byte matchers. There is nothing to build ahead of time, and on
-      a 10,000-file repository on an Apple M3 it finishes in about 70 ms.
+      the Linux 6.12 kernel tree (85,319 files) on an Apple M3 it finishes a full-tree search in about 1.4
+      seconds.
     </p>
     <p>
       Now run a swarm of four coding agents on the same repository, each working in its own linked git
-      worktree. <code>ripgrep</code> still returns the right answers, so nothing breaks, yet the performance
-      profile shifts completely. Because each <code>rg</code> process is stateless and tries to use the whole
+      worktree. <code>ripgrep</code> still returns the right answers, so nothing breaks, yet the latency
+      profile shifts sharply. Because each <code>rg</code> process is stateless and tries to saturate the whole
       machine, four concurrent searches launch 32 scanner threads across 8 cores, walk four separate copies of
-      the directory tree (40,000 files instead of 10,000), and contend on CPU caches and operating-system
-      filesystem locks (<code>readdir</code>, <code>stat</code>, and <code>open</code>). On my M3, wall time
-      does not grow by 4×; it jumps more than 10×, from ~70 ms solo to 737 to 864 ms.
+      the kernel tree (341,276 files on disk), and contend on CPU caches and operating-system filesystem locks
+      (<code>readdir</code>, <code>stat</code>, and <code>open</code>). On Linux 6.12, wall time jumps from
+      ~1.4 seconds solo to 6.1 to 9.3 seconds when four agents search together.
       <Sidenote n={1}>
-        On a tiny repository, that overhead barely registers. On large codebases where a single{' '}
-        <code>ripgrep</code> already takes seconds, multiplying search time by concurrency turns quick lookups
-        into noticeable stalls across every agent in the swarm.
+        On a tiny repository, that contention barely registers. On large codebases where a single{' '}
+        <code>ripgrep</code> already takes a second or more, concurrent swarms turn routine lookups into
+        multi-second stalls across every agent.
       </Sidenote>
     </p>
     <p>
-      The mismatch is simple: stateless scanning does work proportional to{' '}
-      <M>{'W \\times N'}</M> when <M>W</M> agents search <M>N</M> files, even though those worktrees share
-      almost identical source text. Dedicated code search engines like Zoekt <Cite ids={[2]} /> avoid rescanning
-      by building an index ahead of time, though they target committed snapshots and rebuild on branch changes.
-      Agents edit uncommitted files across several worktrees simultaneously and rely on ordinary command-line
-      tools.
+      The mismatch is straightforward: stateless scanning does work proportional to <M>{'W \\times N'}</M> when{' '}
+      <M>W</M> agents search <M>N</M> files, even though those worktrees share almost identical source text.
+      Dedicated code search engines like Zoekt <Cite ids={[2]} /> avoid rescanning by building an index ahead
+      of time, though they target committed snapshots and rebuild on branch changes. Agents edit uncommitted
+      files across several worktrees simultaneously and rely on ordinary command-line tools.
     </p>
     <p>
       I built Ferret in Rust to see how fast concurrent search gets when you keep one shared index in memory
       per git repository. Every linked worktree points into the same daemon (<code>ferretd</code>), a thin shim
       (<code>ferret-rg</code>) lets agents keep running plain <code>rg</code> commands, and a companion CLI
       (<code>fsym</code>) returns full symbol definitions and call sites in one shot. The rest of this post
-      walks through how each piece works.
+      walks through how each piece works and measures it on Linux 6.12.
     </p>
 
     <H2 id="trigrams">How a trigram index works</H2>
@@ -169,12 +169,12 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     </Figure>
 
     <p>
-      Two design choices keep the index small and fast in memory. First, Ferret slices files into chunks of
-      roughly 8 KiB (always breaking on newlines so no line splits across chunks) and stores only chunk IDs in
-      posting lists, never per-trigram byte positions. Zoekt stores byte positions so it can check adjacency
-      before reading text, which makes its index larger; Ferret skips positions and scans surviving 8 KiB
-      chunks directly, keeping the entire 10,000-file index (29.6 MiB of source per worktree, 118.4 MiB across
-      four worktrees) at 34.72 MiB total. Chunk IDs are stored as delta-encoded integers in 128-entry skip
+      Two choices keep the index compact and fast in memory. First, Ferret slices files into chunks of roughly
+      8 KiB (always breaking on newlines so no line splits across chunks) and stores only chunk IDs in posting
+      lists, never per-trigram byte positions. Zoekt stores byte positions so it can check adjacency before
+      reading text, which makes its index larger; Ferret skips positions and scans surviving 8 KiB chunks
+      directly. Across all four linked worktrees of Linux 6.12 (~6 GiB of source on disk, 233,428 chunks), the
+      running daemon settles at 548 MiB of resident memory. Chunk IDs are delta-encoded into 128-entry skip
       blocks, using ARM64 NEON instructions on Apple Silicon <Cite ids={[5]} /> (with a portable scalar path on
       x86_64 and Linux) to jump rapidly during list intersections.
     </p>
@@ -194,11 +194,11 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       <li><code>get.*Value</code> has a wildcard in the middle, yet any match must still contain <code>get</code> and all trigrams of <code>value</code>.</li>
       <li><code>colou?r</code> always starts with <code>col</code> and <code>olo</code>, then ends with either <code>lor</code> or <code>our</code>.</li>
       <li><code>handle_(read|write)</code> creates boundary trigrams across the seam between the prefix and each branch, such as <code>e_r</code> or <code>e_w</code>.</li>
-      <li><code>a.b</code> or <code>{'\\w+'}</code> guarantees no fixed three-character run at all, so the index cannot prune and every chunk becomes a candidate.</li>
+      <li><code>k[0-9]z</code> expands its small character class into ten exact trigrams (<code>k0z OR k1z OR … OR k9z</code>), whereas <code>a.b</code> or <code>{'\\w+'}</code> guarantees no fixed three-character run and scans every chunk.</li>
     </ul>
     <p>
       Ferret compiles each regex into a monotone AND/OR tree of trigrams by walking the high-level syntax tree
-      from Rust’s own <code>regex-syntax</code> crate <Cite ids={[3]} />. Because the query planner and the
+      from Rust’s own <code>regex-syntax</code> crate <Cite ids={[3]} />. Because the query planner and the{' '}
       <code>regex::bytes</code> verifier share the exact same parser, they can never disagree on what a pattern
       means. Each tree node tracks either its exact finite set of strings (when small) or its possible prefixes
       and suffixes; concatenating two nodes pairs left suffixes with right prefixes to recover seam trigrams,
@@ -221,7 +221,7 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     <H2 id="worktrees">Sharing one index across worktrees</H2>
     <p>
       When four agents work in four linked git worktrees, over 99% of their files have identical bytes. If an
-      index stores documents by file path, it indexes every file four times and spends seconds walking disk
+      index stores documents by file path, it indexes every file four times and spends seconds re-reading disk
       every time a new worktree starts.
     </p>
     <p>
@@ -234,13 +234,13 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
 
     <Figure
       n={3}
-      caption="Three linked worktrees sharing one daemon. Unchanged files resolve to the same blob with zero duplicates; an uncommitted edit appends one new blob and swaps a single pointer in that worktree’s view."
+      caption="Three linked Linux 6.12 worktrees sharing one daemon. Unchanged files resolve to the same blob with zero duplicates; an uncommitted edit appends one new blob and swaps a single pointer in that worktree’s view."
     >
       <WorktreeFigure />
     </Figure>
 
     <p>
-      Keying by blob ID also makes adding new worktrees fast. Instead of walking the filesystem to hash 10,000
+      Keying by blob ID also makes adding new worktrees fast. Instead of walking the filesystem to hash 85,000
       files that are already in memory, Ferret parses Git’s binary <code>.git/index</code> file (DIRC versions
       2, 3, and 4) directly <Cite ids={[7]} /> and checks each entry’s cached stat fields against the working
       tree, falling back to loose objects or packed <code>.idx</code>/<code>.pack</code> delta chains when
@@ -248,10 +248,10 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       its bytes at all.
     </p>
     <p>
-      On the 10,000-file repository, indexing the first worktree takes 424 ms (10,000 new blobs). Adding
-      worktrees #2, #3, and #4 takes 27 ms, 30 ms, and 21 ms (15.7× to 20.2× faster), reusing all 10,000 blobs
-      with zero duplicates. Restarting <code>ferretd</code> reloads persisted index segments from disk in 260
-      ms.
+      On Linux 6.12 (85,262 text files, 254 MiB packfile), cold indexing the first worktree takes 15.6 seconds
+      (84,711 unique blobs). Adding worktrees #2, #3, and #4 takes 1.30 s, 2.73 s, and 2.24 s, reusing all
+      84,711 blobs with zero duplicates. Restarting <code>ferretd</code> reloads persisted index segments from
+      disk in 2.42 seconds daemon time (5.28 s CLI wall).
     </p>
 
     <H3>Keeping edits fresh without blocking readers</H3>
@@ -281,9 +281,11 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
       <code>inotify</code> on Linux) adds only the modified paths to a per-worktree dirty set. The next query
       drains that set atomically before re-stating (so edits arriving mid-refresh re-queue safely), re-hashes
       just the touched files, appends any new blobs, and swaps the view pointer while in-flight readers finish
-      on their old snapshot. If an editor or agent harness wants strict 0 ms read-your-writes without waiting
-      for OS watcher coalescing, it can call <code>ferret notify &lt;path&gt;</code> after saving a file to
-      mark that path dirty immediately.
+      on their old snapshot. An editor or agent hook can also call <code>ferret notify &lt;path&gt;</code>{' '}
+      right after saving to mark paths dirty immediately without waiting on OS event coalescing. On Linux 6.12,
+      editing 1 kernel C file and querying via <code>ferret notify</code> took 25.0 ms total (11.7 ms notify +
+      13.3 ms query); editing 25 C files and querying took 23.0 ms total, while the other worktrees stayed
+      isolated on their original snapshots.
     </p>
 
     <H2 id="interface">Hiding behind ripgrep, plus fsym</H2>
@@ -349,93 +351,115 @@ const BlogFerret: React.FC<PostProps> = ({ onBack, isDark, toggleTheme }) => (
     <FsymSample />
 
     <p>
-      Parsing 10,000 files with tree-sitter on every lookup would defeat the point. Because <code>fsym</code>{' '}
+      Parsing 85,000 files with tree-sitter on every lookup would defeat the point. Because <code>fsym</code>{' '}
       shares <code>ferretd</code>, repositories with more than 128 files run the trigram index first to narrow
       candidates to the handful of files that contain the identifier at all. Tree-sitter parses only those
-      blobs and caches their symbol tables by <code>BlobId</code> in memory and on disk, bringing warm{' '}
-      <code>fsym</code> queries on 10,000 files down to 1.67 to 2.07 ms.
+      blobs and caches their symbol tables by <code>BlobId</code> in memory and on disk. On Linux 6.12,{' '}
+      <code>fsym tcp_v4_do_rcv</code> returns in 32.4 ms cold and 2.58 ms warm (1 def, 12 refs),{' '}
+      <code>schedule_hrtimeout</code> in 56.6 ms cold and 3.00 ms warm (1 def, 19 refs), and{' '}
+      <code>kmem_cache_create</code> in 462 ms cold and 5.86 ms warm (2 defs, 398 refs).
     </p>
 
-    <H2 id="benchmarks">Benchmarks and limits</H2>
+    <H2 id="benchmarks">Linux 6.12 benchmarks and limits</H2>
     <p>
-      Everything below was measured with <code>target/release/ferret-bench</code> on an Apple M3 against{' '}
-      <code>/opt/homebrew/bin/rg</code> 15.2.0. The main corpus is a generated 10,000-file multi-language git
-      repository (4,000 Rust, 2,000 Python, 2,000 TypeScript, 1,000 C, 999 Go, plus <code>.gitignore</code>;
-      29.6 MiB per worktree, 118.4 MiB across four linked worktrees). Every benchmark query verified exact
-      stdout parity and zero fallback bypasses.
+      All numbers below were measured on an Apple M3 (16 GiB RAM) against <code>/opt/homebrew/bin/rg</code>{' '}
+      15.2.0 on the real Linux 6.12 kernel tree (85,319 tracked files, 254 MiB git packfile, four linked
+      worktrees totaling 341,276 files on disk). Every query verified exact byte-for-byte stdout parity and
+      ran with the <code>exit 99</code> fallback sentinel so no query silently bypassed to <code>rg</code>.
       <Sidenote n={5}>
-        Solo CLI numbers are medians over 15 iterations; 4-concurrent numbers are wall-time medians over 10
-        rounds of four processes querying all four linked worktrees simultaneously; direct IPC numbers are
-        medians over 30 iterations.
+        Solo numbers are medians over 7 iterations (5 for the 2-character and short-regex follow-up);
+        4-concurrent numbers are wall-time medians over 7 rounds of four processes querying all four linked
+        worktrees simultaneously behind a barrier.
       </Sidenote>
     </p>
 
     <Figure
       n={6}
-      caption="End-to-end CLI wall time for ripgrep 15.2.0 vs. ferret-rg on a 10,000-file repo (top, log scale) and worktree registration times across four linked worktrees (bottom)."
+      caption="End-to-end CLI wall time for ripgrep 15.2.0 vs. ferret-rg on Linux 6.12 (top, log scale) and worktree registration times across four linked worktrees (bottom)."
     >
       <BenchFigure />
     </Figure>
 
     <Table
       n={1}
-      caption="Release-mode medians on the 10,000-file multi-language repo (4 linked worktrees, Apple M3) and on Ferret’s own 72-file repository."
+      caption="Steady-state release-mode medians on Linux 6.12 (85,319 files, 4 linked worktrees, Apple M3). Exact stdout parity verified on every query."
       columns={[
         { key: 'workload', label: 'Workload' },
+        { key: 'hits', label: 'Hits', numeric: true },
         { key: 'rg', label: 'ripgrep', numeric: true },
         { key: 'ferret', label: 'Ferret', numeric: true },
         { key: 'speedup', label: 'Speedup', numeric: true },
       ]}
       rows={[
-        { workload: 'Rare literal, 5 hits (solo CLI)', rg: '78.60 ms', ferret: '2.26 ms', speedup: '34.8×' },
-        { workload: 'Medium literal, 60 hits (solo CLI)', rg: '69.40 ms', ferret: '2.30 ms', speedup: '30.2×' },
-        { workload: 'Case-insensitive -i, 5 hits (solo CLI)', rg: '68.06 ms', ferret: '2.24 ms', speedup: '30.4×' },
-        { workload: 'Regex alternation, 9 hits (solo CLI)', rg: '71.03 ms', ferret: '2.15 ms', speedup: '33.0×' },
-        { workload: 'Files only -l, 60 hits (solo CLI)', rg: '68.00 ms', ferret: '2.11 ms', speedup: '32.2×' },
-        { workload: 'Type filter -t rust, 50 hits (solo CLI)', rg: '29.62 ms', ferret: '2.16 ms', speedup: '13.7×' },
-        { workload: 'Count -c, 60 hits (solo CLI)', rg: '69.86 ms', ferret: '2.21 ms', speedup: '31.6×' },
-        { workload: '4-concurrent rare literal (4 worktrees)', rg: '754.09 ms', ferret: '2.57 ms', speedup: '293.2×', highlight: true },
-        { workload: '4-concurrent medium literal (4 worktrees)', rg: '864.01 ms', ferret: '2.76 ms', speedup: '312.9×', highlight: true },
-        { workload: '4-concurrent regex (4 worktrees)', rg: '737.28 ms', ferret: '2.94 ms', speedup: '251.1×', highlight: true },
-        { workload: 'Direct daemon IPC (no process spawn)', rg: 'n/a', ferret: '35–208 µs', speedup: 'n/a' },
-        { workload: 'fsym Rust symbol, 1 def / 16 refs (warm CLI)', rg: 'n/a', ferret: '2.07 ms', speedup: '37 µs IPC' },
-        { workload: 'fsym Python symbol, 1 def / 12 refs (warm CLI)', rg: 'n/a', ferret: '1.67 ms', speedup: '19 µs IPC' },
-        { workload: 'Self-repo, 72 files (TrigramIndex literal)', rg: '5.44 ms', ferret: '2.07 ms', speedup: '2.6×' },
+        { workload: 'tcp_v4_do_rcv (rare literal)', hits: '14', rg: '1,448 ms', ferret: '5.42 ms', speedup: '267×' },
+        { workload: 'schedule_hrtimeout (medium literal)', hits: '47', rg: '1,430 ms', ferret: '6.74 ms', speedup: '212×' },
+        { workload: 'tcp_v4_do_rcv|udp_v4_early_demux', hits: '18', rg: '1,354 ms', ferret: '5.96 ms', speedup: '227×' },
+        { workload: '-i kmem_cache_create', hits: '531', rg: '1,360 ms', ferret: '11.09 ms', speedup: '123×' },
+        { workload: '-t c bpf_prog_run', hits: '188', rg: '973 ms', ferret: '7.56 ms', speedup: '129×' },
+        { workload: 'ext4_.*_inode (wildcard regex)', hits: '1,019', rg: '1,344 ms', ferret: '8.20 ms', speedup: '164×' },
+        { workload: '-l k[0-9]z (class-expanded regex)', hits: '1', rg: '1,281 ms', ferret: '5.88 ms', speedup: '218×' },
+        { workload: '-l mutex_lock\\( (broad files-only)', hits: '5,653', rg: '1,252 ms', ferret: '36.36 ms', speedup: '34.4×' },
+        { workload: '-c mutex_lock\\( (broad counts)', hits: '5,653', rg: '1,338 ms', ferret: '83.45 ms', speedup: '16.0×' },
+        { workload: 'mutex_lock\\( (broad lines)', hits: '24,692', rg: '1,327 ms', ferret: '95.94 ms', speedup: '13.8×' },
+        { workload: 'return -ENOMEM (very broad lines)', hits: '34,534', rg: '1,604 ms', ferret: '168.42 ms', speedup: '9.5×' },
+        { workload: '-l -- -> (2-char, 43% of repo)', hits: '36,859', rg: '1,476 ms', ferret: '130.86 ms', speedup: '11.3×' },
+        { workload: 'folio_lock mm/ (scoped subdir)', hits: '76', rg: '6.94 ms', ferret: '3.33 ms', speedup: '2.1×' },
+        { workload: 'tcp_rcv net/ipv4/ (scoped subdir)', hits: '45', rg: '6.95 ms', ferret: '3.01 ms', speedup: '2.3×' },
+        { workload: 'mutex_lock\\( | head -n 20', hits: '20', rg: '6.44 ms', ferret: '9.68 ms', speedup: '0.67×' },
+        { workload: '4× distinct realistic queries (4 worktrees)', hits: 'n/a', rg: '6,114 ms', ferret: '9.83 ms', speedup: '622×', highlight: true },
+        { workload: '4× tcp_v4_do_rcv (4 worktrees)', hits: '56', rg: '8,788 ms', ferret: '23.01 ms', speedup: '382×', highlight: true },
+        { workload: '4× -l mutex_lock\\( (4 worktrees)', hits: '22,612', rg: '8,769 ms', ferret: '53.45 ms', speedup: '164×', highlight: true },
+        { workload: '4× mutex_lock\\( lines (4 worktrees)', hits: '98,768', rg: '9,257 ms', ferret: '115.28 ms', speedup: '80.3×', highlight: true },
       ]}
     />
 
+    <H3>Paying back the cold build</H3>
     <p>
-      Two details jump out from the table. First, concurrency is where sharing an index pays off most: solo
-      queries drop from ~70 ms to ~2.2 ms (13.7× to 34.8×), while four concurrent queries drop from 737 to 864
-      ms to 2.57 to 2.94 ms (251× to 313×) because readers share one in-memory index instead of thrashing CPU
-      cores and filesystem locks. Second, direct Unix-socket IPC finishes in 35 to 208 microseconds, so roughly
-      95% of <code>ferret-rg</code>’s 2.2 ms runtime is now macOS process spawn rather than searching. Even on
-      Ferret’s own 72-file repo (1.37 MiB index, built in 24 ms), <code>ferret-rg</code> edges out{' '}
-      <code>rg</code> at 2.07 ms vs. 5.44 ms, and <code>fsym TrigramIndex</code> answers in 1.96 ms warm (12.16
-      ms cold).
+      The numbers in Table 1 are steady-state latencies after indexing. An index only saves time end-to-end once
+      it earns back its build cost. On Linux 6.12, cold-indexing worktree #1 takes 15.6 seconds, and attaching
+      worktrees #2 through #4 adds 6.3 seconds (21.9 seconds total across all four).
+    </p>
+    <p>
+      For a single search on a fresh repo, building an index is obviously slower than running <code>rg</code>{' '}
+      once (which is why <code>ferret-rg</code> runs real <code>rg</code> immediately and warms the index in
+      the background). For a solo user running full-tree searches (~1.44 seconds saved per call), Ferret pays
+      back the 15.6 s cold build after about 11 searches. For a four-agent swarm saving 6.1 to 9.1 seconds per
+      concurrent round, all 21.9 seconds of four-worktree setup pay back in 3 to 4 rounds. After a warm daemon
+      restart (2.42 s daemon / 5.28 s wall), payback drops to a single concurrent round.
     </p>
 
     <Code language="bash" note="Trying the shim and symbol CLI">
       {SETUP_SNIPPET}
     </Code>
 
-    <H3>Where it stops helping</H3>
+    <H3>Where ripgrep wins, and open limits</H3>
     <ul>
       <li>
-        On small repositories or single-agent runs where LLM latency dominates, plain <code>ripgrep</code> is
-        already fast enough that keeping a background daemon buys very little.
+        On broad queries piped into <code>| head -n 20</code> (like <code>mutex_lock\(</code>, which matches
+        5,653 files), <code>rg</code> wins at 6.44 ms vs. 9.68 ms. Scanning disk finds 20 hits in the first few
+        files it opens and exits immediately on <code>SIGPIPE</code>, while Ferret first intersects posting
+        lists across the whole index.
       </li>
       <li>
-        The 10,000-file benchmark is a generated repository. Real monorepos like Linux and Chromium have skewed
-        file sizes, vendored trees, and multi-gigabyte packfiles that still need quiet-machine measurements.
+        Narrow subdirectory searches (<code>mm/</code>, <code>net/ipv4/</code>) are only about 2× faster
+        (6.9 ms vs. 3.0 to 3.3 ms), and on small repositories plain <code>rg</code> is already fast enough that
+        running a daemon buys very little.
       </li>
       <li>
-        Queries using unsupported flags (<code>-P</code>, <code>-v</code>, <code>-o</code>,{' '}
-        <code>--no-ignore</code>) or non-git paths bypass directly to real <code>rg</code>.
+        Peak resident memory during initial bulk indexing on Linux 6.12 hit 3.23 GiB before settling to 548 MiB
+        after reloading persisted segments. Indexing a ~460,000-file repository like Chromium on a 16 GiB
+        laptop will likely need streaming segment flushes during bulk build to avoid swap.
       </li>
       <li>
-        Without an editor or agent hook calling <code>ferret notify</code>, edits written milliseconds before a
-        query still wait on OS watcher delivery (<code>FSEvents</code> or <code>inotify</code>).
+        The 4-concurrent test fires all four processes simultaneously behind a barrier, measuring peak
+        contention rather than average swarm overlap when agents spend most of their time waiting on LLM
+        tokens.
+      </li>
+      <li>
+        Unsupported flags (<code>-P</code>, <code>-v</code>, <code>-o</code>, <code>--no-ignore</code>) and
+        non-git paths bypass directly to real <code>rg</code>, and without an editor or harness hook calling{' '}
+        <code>ferret notify</code>, edits written milliseconds before a query still wait on OS watcher delivery
+        (<code>FSEvents</code> or <code>inotify</code>).
       </li>
     </ul>
 
